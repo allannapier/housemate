@@ -1,12 +1,45 @@
 /** Photos stay on this device: IndexedDB holds them because localStorage is too small. */
 
+import type { Box } from "./types";
+
 export interface Photo {
+  /** The copy sent to Gemini: large enough to keep small print legible. */
   base64: string;
   mimeType: string;
+  /** The smaller copy that is shown and saved. */
   url: string;
+  /** The file as taken, for cropping a closer look. */
+  original: string;
 }
 
-/** Downscale a photo in the browser so uploads and storage stay small. */
+const ANALYSIS_EDGE = 2048;
+const STORED_EDGE = 1280;
+
+const loadImage = (src: string) =>
+  new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = reject;
+    el.src = src;
+  });
+
+/** Draw part of an image as a JPEG, its long edge at most `edge` pixels. */
+function jpeg(img: HTMLImageElement, edge: number, quality: number, region?: Box): string {
+  const { x, y, w, h } = region ?? { x: 0, y: 0, w: 1, h: 1 };
+  const width = w * img.width;
+  const height = h * img.height;
+  // A crop may be enlarged a little, which gives small print more of the model's attention.
+  const scale = Math.min(region ? 2 : 1, edge / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  canvas.getContext("2d")!.drawImage(img, x * img.width, y * img.height, width, height, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", quality);
+}
+
+const data = (url: string) => url.split(",")[1];
+
+/** Make the copy for reading and the smaller copy for keeping, both in the browser. */
 export async function readPhoto(file: File): Promise<Photo> {
   const original = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -14,26 +47,42 @@ export async function readPhoto(file: File): Promise<Photo> {
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
-  const asPhoto = (url: string, mimeType: string) => ({ url, mimeType, base64: url.split(",")[1] });
+  const asIs = { url: original, mimeType: file.type || "image/jpeg", base64: data(original), original };
 
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = reject;
-      el.src = original;
-    });
-    const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
-    if (scale >= 1 && file.size < 1_000_000) return asPhoto(original, file.type || "image/jpeg");
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(img.width * scale);
-    canvas.height = Math.round(img.height * scale);
-    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return asPhoto(canvas.toDataURL("image/jpeg", 0.85), "image/jpeg");
+    const img = await loadImage(original);
+    const long = Math.max(img.width, img.height);
+    const small = file.size < 1_000_000;
+    const sendAsIs = long <= ANALYSIS_EDGE && small;
+    return {
+      original,
+      base64: sendAsIs ? asIs.base64 : data(jpeg(img, ANALYSIS_EDGE, 0.9)),
+      mimeType: sendAsIs ? asIs.mimeType : "image/jpeg",
+      url: long <= STORED_EDGE && small ? original : jpeg(img, STORED_EDGE, 0.85),
+    };
   } catch {
     // The browser cannot decode it (e.g. HEIC); send it as it is.
-    return asPhoto(original, file.type || "image/jpeg");
+    return asIs;
   }
+}
+
+/**
+ * The part of the photo holding a label, cut from the full-resolution file, with a margin.
+ * Falls back to the whole photo when there is no usefully small region.
+ */
+export async function closerLook(photo: Photo, box?: Box): Promise<{ base64: string; mimeType: string }> {
+  if (box && box.w * box.h < 0.5) {
+    try {
+      const img = await loadImage(photo.original);
+      const x = Math.max(0, box.x - box.w * 0.15);
+      const y = Math.max(0, box.y - box.h * 0.15);
+      const region = { x, y, w: Math.min(1 - x, box.w * 1.3), h: Math.min(1 - y, box.h * 1.3) };
+      return { base64: data(jpeg(img, ANALYSIS_EDGE, 0.92, region)), mimeType: "image/jpeg" };
+    } catch {
+      /* use the whole photo */
+    }
+  }
+  return { base64: photo.base64, mimeType: photo.mimeType };
 }
 
 function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {

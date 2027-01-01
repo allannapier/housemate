@@ -1,4 +1,4 @@
-import type { AnalyseResult, AskResult, HouseRecord } from "./types";
+import type { AnalyseResult, AskResult, CloseupResult, HouseRecord } from "./types";
 
 /**
  * Clearly-labelled sample responses used when GEMINI_API_KEY is not set.
@@ -11,6 +11,9 @@ export function demoAnalyse(room: string): AnalyseResult {
     kind: "place",
     name: "Bits drawer",
     location: `${room || "Kitchen"}, drawer`,
+    confidence: "high",
+    details: [],
+    readings: [],
     steps: [],
     items: [
       { name: "Spare batteries (AA & AAA)" },
@@ -23,6 +26,8 @@ export function demoAnalyse(room: string): AnalyseResult {
     reminders: [],
   };
 }
+
+export const demoCloseup = (): CloseupResult => ({ demo: true, confidence: "low", details: [], readings: [] });
 
 export function demoAsk(question: string, records: HouseRecord[]): AskResult {
   const q = question.toLowerCase();
