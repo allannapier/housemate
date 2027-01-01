@@ -3,6 +3,7 @@ import { afterEach, test } from "node:test";
 import { NextRequest } from "next/server";
 import { POST as analyse } from "@/app/api/analyse/route";
 import { POST as ask } from "@/app/api/ask/route";
+import { POST as lookup } from "@/app/api/lookup/route";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -88,4 +89,68 @@ test("without a key both routes return labelled samples", async () => {
   assert.equal((await (await analyse(request("/api/analyse", image))).json()).demo, true);
   const res = await ask(request("/api/ask", { question: "leak", records: [] }));
   assert.equal((await res.json()).demo, true);
+});
+
+const product = { name: "Wireless speaker", brand: "Acme", model: "", facts: ["Colour: black"], ...image };
+
+const searched = {
+  candidates: [
+    {
+      content: { parts: [{ text: "Likely the Acme One.\nManual: acme.example" }] },
+      groundingMetadata: {
+        searchEntryPoint: { renderedContent: "<div>suggestions</div>" },
+        groundingChunks: [
+          { web: { uri: "https://example.com/a", title: "acme.example" } },
+          { web: { uri: "javascript:alert(1)", title: "bad" } },
+        ],
+      },
+    },
+  ],
+};
+
+/** Stand in for Gemini, returning whole responses, and record which model got what. */
+function search(...replies: (object | number)[]) {
+  process.env.GEMINI_API_KEY = "test-key";
+  const sent: { url: string; body: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    sent.push({ url, body: JSON.parse(init.body as string) });
+    const reply = replies.shift()!;
+    return typeof reply === "number" ? new Response("nope", { status: reply }) : Response.json(reply);
+  }) as typeof fetch;
+  return sent;
+}
+
+test("lookup searches Google with the photo and product, and returns the text as written", async () => {
+  const sent = search(searched);
+  const res = await lookup(request("/api/lookup", { ...product, room: "Study", location: "Desk" }));
+  const body = await res.json();
+  assert.equal(body.text, "Likely the Acme One.\nManual: acme.example");
+  assert.equal(body.searched, true);
+  assert.deepEqual(body.sources, [{ url: "https://example.com/a", title: "acme.example" }]);
+  assert.equal(body.suggestions, "<div>suggestions</div>");
+  assert.deepEqual(sent[0].body.tools, [{ google_search: {} }]);
+  assert.match(sent[0].body.contents[0].parts[0].text, /exact model is not known/);
+  assert.equal(sent[0].body.contents[0].parts[1].inline_data.data, "abc");
+  assert.doesNotMatch(JSON.stringify(sent[0].body), /Study|Desk/);
+});
+
+test("lookup falls back to a model with free search", async () => {
+  const sent = search(429, searched);
+  const res = await lookup(request("/api/lookup", product));
+  assert.equal(res.status, 200);
+  assert.match(sent[1].url, /gemini-2\.5-flash-lite/);
+});
+
+test("lookup says so when Gemini did not search", async () => {
+  search({ candidates: [{ content: { parts: [{ text: "From memory." }] } }] });
+  const body = await (await lookup(request("/api/lookup", product))).json();
+  assert.equal(body.searched, false);
+});
+
+test("lookup reports a quota error, and needs a key and a product", async () => {
+  search(429, 429);
+  assert.equal((await lookup(request("/api/lookup", product))).status, 429);
+  assert.equal((await lookup(request("/api/lookup", {}))).status, 400);
+  delete process.env.GEMINI_API_KEY;
+  assert.equal((await lookup(request("/api/lookup", product))).status, 503);
 });

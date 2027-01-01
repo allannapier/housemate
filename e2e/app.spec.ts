@@ -156,3 +156,39 @@ test("a first-version home is upgraded", async ({ page }) => {
   await page.getByRole("button", { name: /Hall drawer/ }).click();
   await expect(page.getByText("Spare fuses")).toBeVisible();
 });
+
+test("a product can be looked up online and the result kept", async ({ page }) => {
+  await mockApi(page);
+  const asked: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  await page.route("**/api/lookup", async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({
+      json: {
+        text: "Greenstar 30i: a combi boiler.\nEA means no flame.",
+        searched: true,
+        sources: [{ url: "https://example.com/manual", title: "example.com" }],
+        suggestions: '<a href="https://www.google.com/search?q=greenstar">greenstar manual</a>',
+      },
+    });
+  });
+  await page.goto("/");
+  await addPhoto(page);
+  await page.getByRole("button", { name: "Read this photo" }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: /Combi boiler/ }).click();
+
+  await page.getByRole("button", { name: "Look it up online" }).click();
+  await expect(page.getByText("EA means no flame.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "example.com" })).toHaveAttribute("target", "_blank");
+  await expect(page.frameLocator('iframe[title="Google Search suggestions"]').getByText("greenstar manual")).toBeVisible();
+  expect(asked[0].model).toBe("Greenstar 30i");
+  expect(asked[0].imageBase64.length).toBeGreaterThan(100);
+  expect(asked[0].location).toBeUndefined();
+
+  await page.getByRole("button", { name: "Keep on this card" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /Combi boiler/ }).click();
+  await expect(page.getByText("EA means no flame.")).toBeVisible();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Look it up online" })).toBeVisible();
+});

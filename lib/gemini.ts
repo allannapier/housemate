@@ -22,6 +22,56 @@ export class GeminiError extends Error {
   }
 }
 
+const endpoint = (model: string) =>
+  `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+const post = (model: string, key: string, body: object) =>
+  fetch(endpoint(model), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(45_000),
+  });
+
+async function failure(res: Response) {
+  const body = await res.text().catch(() => "");
+  return new GeminiError(`Gemini API error ${res.status}: ${body.slice(0, 300)}`, res.status);
+}
+
+const answerText = (parts?: { text?: string; thought?: boolean }[]) =>
+  parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim();
+
+/** On the free tier the newest models have no Search; this one does. */
+const FREE_SEARCH_MODEL = "gemini-2.5-flash-lite";
+
+interface GroundingMetadata {
+  searchEntryPoint?: { renderedContent?: string };
+  groundingChunks?: { web?: { uri?: string; title?: string } }[];
+}
+
+/** Ask Gemini with Google Search. The reply is prose, shown to the user exactly as written. */
+export async function geminiSearch(parts: GeminiPart[]) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("GEMINI_API_KEY is not set");
+
+  const body = { contents: [{ role: "user", parts }], tools: [{ google_search: {} }], generationConfig: { temperature: 0.2 } };
+  const first = process.env.GEMINI_SEARCH_MODEL?.trim() || geminiModel();
+  let res = await post(first, key, body);
+  if ([400, 403, 404, 429].includes(res.status) && first !== FREE_SEARCH_MODEL) {
+    console.warn(`Search failed on ${first}, trying ${FREE_SEARCH_MODEL}:`, (await failure(res)).message);
+    res = await post(FREE_SEARCH_MODEL, key, body);
+  }
+  if (!res.ok) throw await failure(res);
+
+  const data = (await res.json()) as {
+    candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; groundingMetadata?: GroundingMetadata }[];
+  };
+  const candidate = data.candidates?.[0];
+  const text = answerText(candidate?.content?.parts);
+  if (!text) throw new Error("Gemini returned an empty response");
+  return { text, grounding: candidate?.groundingMetadata };
+}
+
 /**
  * Call Gemini generateContent with structured output and parse the reply.
  * If the model rejects the schema, asks again with the schema in the prompt.
@@ -32,16 +82,10 @@ export async function geminiJson<T>(parts: GeminiPart[], schema: object): Promis
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY is not set");
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel())}:generateContent`;
   const call = (parts: GeminiPart[], config: object) =>
-    fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts }],
-        generationConfig: { temperature: 0.2, responseMimeType: "application/json", ...config },
-      }),
-      signal: AbortSignal.timeout(45_000),
+    post(geminiModel(), key, {
+      contents: [{ role: "user", parts }],
+      generationConfig: { temperature: 0.2, responseMimeType: "application/json", ...config },
     });
 
   let res = await call(parts, { responseJsonSchema: schema });
@@ -50,19 +94,12 @@ export async function geminiJson<T>(parts: GeminiPart[], schema: object): Promis
     res = await call([...parts, { text: `Return ONLY JSON matching this JSON Schema: ${JSON.stringify(schema)}` }], {});
   }
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new GeminiError(`Gemini API error ${res.status}: ${body.slice(0, 300)}`, res.status);
-  }
+  if (!res.ok) throw await failure(res);
 
   const data = (await res.json()) as {
     candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
   };
-  const text = data.candidates?.[0]?.content?.parts
-    ?.filter((p) => !p.thought)
-    .map((p) => p.text ?? "")
-    .join("")
-    .trim();
+  const text = answerText(data.candidates?.[0]?.content?.parts);
 
   if (!text) throw new Error("Gemini returned an empty response");
 

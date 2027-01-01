@@ -29,6 +29,7 @@ Gemini is called from two server-side route handlers:
 | Route | What it does |
 |---|---|
 | `POST /api/analyse` | Sends the photo, room and note to Gemini `generateContent` with a response schema and a checklist per kind of photo. Gets back transcribed readings, details, items with positions, issues and maintenance. If a label needs a closer look, the browser crops it from the full-size photo and asks once more (`mode: "closeup"`). |
+| `POST /api/lookup` | Only when you tap **Look it up online** on a product card. Sends that photo, make, model and what was read to Gemini with the **Google Search** tool: likely models, specs, manual, error codes, common faults and recalls. Shown as written, with sources and Google's search suggestions, and kept on the card only if you choose. |
 | `POST /api/ask` | Sends the question and the house details (no photos) to Gemini, which answers from them with steps, urgency, when to call a professional, a cost estimate and the records it used. |
 
 - The API key is read from `GEMINI_API_KEY` **server-side only** and sent as the
@@ -50,6 +51,10 @@ needs a sign-up. "See an example home" loads a fictional house
 and a 1280px copy to keep; the API validates image type and size (~6MB cap).
 The server stores nothing.
 
+Search grounding has its own limits: a paid key has a monthly free allowance
+for Gemini 3 models, and on the free tier the lookup falls back to
+`gemini-2.5-flash-lite`. Set a budget cap if billing is on, as the site is public.
+
 ## Setup
 
 ```bash
@@ -63,6 +68,7 @@ Environment variables (see `.env.example`):
 ```bash
 GEMINI_API_KEY=            # from Google AI Studio; server-side only
 GEMINI_MODEL=gemini-3.5-flash-lite   # optional override
+GEMINI_SEARCH_MODEL=       # optional; model for web lookups
 ```
 
 Without a key the app still runs, using sample responses.
