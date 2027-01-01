@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { exampleHome } from "@/lib/exampleHome";
 import { DEFAULT_ROOMS, emptyHome, markDone, roomFrom, today, upgradeV1 } from "@/lib/home";
@@ -14,10 +15,13 @@ import HomeScreen, { type Asked } from "./components/HomeScreen";
 import Reminders from "./components/Reminders";
 import { usePhotoUrl } from "./components/Photo";
 
+// Loaded only when someone taps "Tour my home".
+const Tour = dynamic(() => import("./components/Tour"), { ssr: false });
+
 const STORAGE_KEY = "housemate-home-v2";
 const OLD_STORAGE_KEY = "housemate-profile-v1";
 
-type View = { name: "home" | "add" | "check" | "reminders" } | { name: "device"; id: string };
+type View = { name: "home" | "add" | "check" | "reminders" | "tour" } | { name: "device"; id: string };
 
 function storedHome(): Home {
   try {
@@ -107,6 +111,8 @@ export default function App() {
     if (depth.current > 0) window.history.go(-depth.current);
     else setView({ name: "home" });
   };
+
+  const startTour = () => go({ name: "tour" });
 
   function pickPhoto() {
     const input = fileRef.current;
@@ -329,6 +335,7 @@ export default function App() {
         />
       );
     }
+    if (view.name === "tour") return <Tour onClose={goHome} />;
     if (view.name === "reminders") {
       return (
         <Reminders
@@ -371,7 +378,7 @@ export default function App() {
       }
     }
     if (!home.records.length && !home.reminders.length) {
-      return <FirstVisit onAdd={pickPhoto} onExample={() => setHome(exampleHome())} />;
+      return <FirstVisit onAdd={pickPhoto} onTour={startTour} onExample={() => setHome(exampleHome())} />;
     }
     return (
       <HomeScreen
@@ -384,6 +391,7 @@ export default function App() {
         onAsk={ask}
         onOpen={(id) => go({ name: "device", id })}
         onAdd={pickPhoto}
+        onTour={startTour}
         onMarkDone={onMarkDone}
         onReminders={() => go({ name: "reminders" })}
         onLeaveExample={() => {

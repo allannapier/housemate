@@ -1,0 +1,368 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  audioMessage,
+  fromBase64,
+  INPUT_RATE,
+  OUTPUT_RATE,
+  readMessage,
+  setupMessage,
+  sharpness,
+  socketUrl,
+  toBase64,
+  toolReply,
+  videoMessage,
+  type Thing,
+} from "@/lib/live";
+import GeminiNote from "./GeminiNote";
+import Icon from "./Icon";
+
+const TOUR_LIMIT = 9 * 60_000;
+const SETUP_LIMIT = 20_000;
+const FRAME_EDGE = 1024;
+/** One frame a second, so the still is the sharpest of the last few seconds. */
+const RECENT_FRAMES = 4;
+
+const NO_START = "Couldn’t start the tour. Please try again.";
+
+interface Saved extends Thing {
+  id: string;
+  still?: string;
+}
+
+interface Events {
+  live: () => void;
+  caption: (text: string) => void;
+  saved: (things: Saved[]) => void;
+  cancelled: (ids: string[]) => void;
+  /** The tour stopped by itself, not because stop() was called. */
+  ended: (why: string) => void;
+}
+
+function cameraError(err: unknown): string {
+  const name = (err as Error)?.name;
+  if (name === "NotAllowedError") return "Allow the camera and microphone for this site, then try again.";
+  if (name === "NotFoundError") return "This device has no camera or microphone to use.";
+  return "Couldn’t use the camera and microphone. Close other apps using them and try again.";
+}
+
+/** One tour: camera, microphone, speaker and socket, all released together by stop(). */
+function openSession(video: HTMLVideoElement, on: Events) {
+  // Audio has to be started by the tap itself, or the phone blocks it.
+  const mic = new AudioContext({ sampleRate: INPUT_RATE });
+  const speaker = new AudioContext({ sampleRate: OUTPUT_RATE });
+  mic.resume().catch(() => {});
+  speaker.resume().catch(() => {});
+
+  let stopped = false;
+  let ready = false;
+  let stream: MediaStream | undefined;
+  let socket: WebSocket | undefined;
+  let lock: WakeLockSentinel | undefined;
+  let setupTimer: number | undefined;
+  let limitTimer: number | undefined;
+  let frameTimer: number | undefined;
+
+  // Speech waiting to be played, so that it can be dropped.
+  const queued = new Set<AudioBufferSourceNode>();
+  let playAt = 0;
+  let caption = "";
+  let turnOver = false;
+
+  const canvas = document.createElement("canvas");
+  const small = document.createElement("canvas");
+  const frames: { url: string; score: number }[] = [];
+
+  function hush() {
+    queued.forEach((source) => source.stop());
+    queued.clear();
+    playAt = 0;
+  }
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    document.removeEventListener("visibilitychange", onHidden);
+    window.removeEventListener("pagehide", onLeave);
+    window.clearTimeout(setupTimer);
+    window.clearTimeout(limitTimer);
+    window.clearInterval(frameTimer);
+    hush();
+    socket?.close();
+    stream?.getTracks().forEach((track) => track.stop());
+    video.srcObject = null;
+    mic.close().catch(() => {});
+    speaker.close().catch(() => {});
+    lock?.release().catch(() => {});
+  }
+
+  function fail(why: string) {
+    if (stopped) return;
+    stop();
+    on.ended(why);
+  }
+
+  const onLeave = () => fail("The tour stopped because the screen locked or you left the app.");
+  const onHidden = () => {
+    if (document.visibilityState === "hidden") onLeave();
+  };
+
+  const send = (message: string) => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(message);
+  };
+
+  function capture() {
+    const { videoWidth, videoHeight } = video;
+    if (!videoWidth) return;
+    const scale = Math.min(1, FRAME_EDGE / Math.max(videoWidth, videoHeight));
+    canvas.width = Math.round(videoWidth * scale);
+    canvas.height = Math.round(videoHeight * scale);
+    canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/jpeg", 0.75);
+
+    small.width = 320;
+    small.height = Math.round((320 * canvas.height) / canvas.width);
+    const context = small.getContext("2d", { willReadFrequently: true })!;
+    context.drawImage(canvas, 0, 0, small.width, small.height);
+    frames.push({ url, score: sharpness(context.getImageData(0, 0, small.width, small.height).data, small.width) });
+    if (frames.length > RECENT_FRAMES) frames.shift();
+
+    // On a slow connection, drop frames rather than let the voice fall behind.
+    if ((socket?.bufferedAmount ?? 0) < 1_000_000) send(videoMessage(url.split(",")[1]));
+  }
+
+  function play(data: string) {
+    const bytes = fromBase64(data);
+    const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    if (!pcm.length) return;
+    const buffer = speaker.createBuffer(1, pcm.length, OUTPUT_RATE);
+    buffer.getChannelData(0).set(Float32Array.from(pcm, (v) => v / 0x8000));
+    const source = speaker.createBufferSource();
+    source.buffer = buffer;
+    source.connect(speaker.destination);
+    playAt = Math.max(playAt, speaker.currentTime);
+    source.start(playAt);
+    playAt += buffer.duration;
+    queued.add(source);
+    source.onended = () => queued.delete(source);
+  }
+
+  function receive(raw: string) {
+    const message = readMessage(raw);
+    if (message.ready && !ready) {
+      ready = true;
+      window.clearTimeout(setupTimer);
+      limitTimer = window.setTimeout(() => fail("The tour reached its 9 minute limit."), TOUR_LIMIT);
+      frameTimer = window.setInterval(capture, 1000);
+      capture();
+      on.live();
+    }
+    if (message.interrupted) hush();
+    message.audio.forEach(play);
+    if (message.caption) {
+      caption = turnOver ? message.caption : caption + message.caption;
+      turnOver = false;
+      on.caption(caption);
+    }
+    if (message.turnComplete) turnOver = true;
+    if (message.calls.length) {
+      const still = [...frames].sort((a, b) => b.score - a.score)[0]?.url;
+      on.saved(message.calls.flatMap(({ id, thing }) => (thing ? [{ ...thing, id, still }] : [])));
+      send(toolReply(message.calls));
+    }
+    if (message.cancelled.length) on.cancelled(message.cancelled);
+    if (message.goAway) fail("Google ended the session.");
+  }
+
+  async function run() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+    } catch (err) {
+      fail(cameraError(err));
+      return;
+    }
+    // Stopped while the phone was still asking for permission.
+    if (stopped) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    stream.getTracks().forEach((track) => (track.onended = () => fail("The camera or microphone stopped.")));
+    video.srcObject = stream;
+    video.play().catch(() => {});
+    setupTimer = window.setTimeout(() => fail(NO_START), SETUP_LIMIT);
+
+    await mic.audioWorklet.addModule("/tour-mic.js");
+    const worklet = new AudioWorkletNode(mic, "tour-mic");
+    worklet.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
+      if (ready) send(audioMessage(toBase64(new Uint8Array(e.data))));
+    };
+    // It is silent; connecting it to the output is what keeps it running.
+    mic.createMediaStreamSource(stream).connect(worklet).connect(mic.destination);
+
+    // Asked for last: the token only lets us connect for a minute.
+    const res = await fetch("/api/tour/token", { method: "POST" }).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (stopped) return;
+    if (!res?.ok || !data?.token) {
+      fail(data?.error ?? NO_START);
+      return;
+    }
+
+    socket = new WebSocket(socketUrl(data.token));
+    socket.binaryType = "arraybuffer";
+    socket.onopen = () => send(setupMessage(data.model));
+    socket.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
+      if (stopped) return;
+      try {
+        receive(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data));
+      } catch (err) {
+        console.error("tour message failed", err);
+        fail("Something went wrong, so the tour stopped.");
+      }
+    };
+    // A socket error is always followed by this, which carries the reason.
+    socket.onclose = ({ code, reason }) => {
+      if (stopped) return;
+      console.warn("tour socket closed", code, reason);
+      if (/quota|exhausted/i.test(reason)) fail("Gemini is busy right now. Wait a minute and try again.");
+      else fail(ready ? "The connection to Gemini dropped." : NO_START);
+    };
+  }
+
+  document.addEventListener("visibilitychange", onHidden);
+  window.addEventListener("pagehide", onLeave);
+  navigator.wakeLock
+    ?.request("screen")
+    .then((sentinel) => {
+      if (stopped) sentinel.release().catch(() => {});
+      else lock = sentinel;
+    })
+    .catch(() => {});
+  run().catch((err) => {
+    console.error("tour failed to start", err);
+    fail(NO_START);
+  });
+
+  return { stop };
+}
+
+export default function Tour({ onClose }: { onClose: () => void }) {
+  const [phase, setPhase] = useState<"intro" | "starting" | "live" | "ended">("intro");
+  const [why, setWhy] = useState<string | null>(null);
+  const [caption, setCaption] = useState("");
+  const [saved, setSaved] = useState<Saved[]>([]);
+  const video = useRef<HTMLVideoElement>(null);
+  const session = useRef<{ stop: () => void } | null>(null);
+
+  // Leaving the screen, by Back or otherwise, ends the tour.
+  useEffect(() => () => session.current?.stop(), []);
+
+  function start() {
+    let live = false;
+    setWhy(null);
+    setCaption("");
+    setSaved([]);
+    setPhase("starting");
+    try {
+      session.current = openSession(video.current!, {
+        live: () => {
+          live = true;
+          setPhase("live");
+        },
+        caption: setCaption,
+        saved: (things) => setSaved((all) => [...all, ...things]),
+        cancelled: (ids) => setSaved((all) => all.filter((s) => !ids.includes(s.id))),
+        ended: (reason) => {
+          setWhy(reason);
+          setPhase(live ? "ended" : "intro");
+        },
+      });
+    } catch {
+      setWhy(NO_START);
+      setPhase("intro");
+    }
+  }
+
+  function end() {
+    session.current?.stop();
+    setPhase(phase === "live" ? "ended" : "intro");
+  }
+
+  const running = phase === "starting" || phase === "live";
+
+  return (
+    <>
+      <div className="tour" hidden={!running}>
+        <video ref={video} muted playsInline aria-label="Your camera" />
+        <div className="tour-over">
+          {phase === "starting" && <p className="caption" role="status">Connecting to Gemini…</p>}
+          {phase === "live" && (
+            <p className="caption" aria-live="polite">{caption || "Point at something and say what it is."}</p>
+          )}
+          <SavedList saved={saved} />
+          <button className="btn" onClick={end}>End tour</button>
+        </div>
+      </div>
+
+      {!running && (
+        <div className="screen">
+          <header className="bar tight">
+            <button className="iconbtn" aria-label="Close" onClick={onClose}>
+              <Icon name="close" />
+            </button>
+            <h2>{phase === "ended" ? "Tour ended" : "Tour my home"}</h2>
+            <span className="iconbtn" aria-hidden />
+          </header>
+          <main>
+            {why && <p className="error" role="alert">{why}</p>}
+            {phase === "ended" ? (
+              <>
+                <SavedList saved={saved} />
+                <p className="tip">This was a trial. Nothing was added to your home.</p>
+              </>
+            ) : (
+              <>
+                <p>Walk round and say what things are, like “this is the boiler”.</p>
+                <p className="muted">Your camera and voice go to Google while the tour runs.</p>
+                <GeminiNote>Live tour by Gemini</GeminiNote>
+              </>
+            )}
+          </main>
+          <footer className="dock">
+            {phase === "ended" ? (
+              <button className="btn" onClick={onClose}>Done</button>
+            ) : (
+              <button className="btn" onClick={start}>Start</button>
+            )}
+          </footer>
+        </div>
+      )}
+    </>
+  );
+}
+
+function SavedList({ saved }: { saved: Saved[] }) {
+  if (!saved.length) return null;
+  return (
+    <ul className="savedlist" aria-label="Saved on this tour">
+      {saved.map((s) => (
+        <li className="saved" key={s.id}>
+          {s.still ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={s.still} alt={s.name} />
+          ) : (
+            <Icon name="check" />
+          )}
+          <span>
+            <b>{s.name}</b>
+            <span className="muted small">{[s.room, s.note].filter(Boolean).join(" · ")}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}

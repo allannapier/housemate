@@ -27,6 +27,7 @@ interface Props {
   onAsk: (question: string) => void;
   onOpen: (id: string) => void;
   onAdd: () => void;
+  onTour: () => void;
   onMarkDone: (reminderId: string) => void;
   onReminders: () => void;
   onLeaveExample: () => void;
@@ -114,11 +115,17 @@ export default function HomeScreen(p: Props) {
         </main>
       ) : (
         <main className="browse">
-          <div>
-            <h1>{p.home.example ? "Example home" : "Your home"}</h1>
-            <p className="muted small">
-              {p.home.example ? "A made-up house to try. Your first photo replaces it." : "Saved only on this phone."}
-            </p>
+          <div className="heading">
+            <div>
+              <h1>{p.home.example ? "Example home" : "Your home"}</h1>
+              <p className="muted small">
+                {p.home.example ? "A made-up house to try. Your first photo replaces it." : "Saved only on this phone."}
+              </p>
+            </div>
+            <button className="btn sec toptour" onClick={p.onTour}>
+              <Icon name="video" />
+              Tour my home
+            </button>
           </div>
           {p.home.example && (
             <button
@@ -189,6 +196,10 @@ export default function HomeScreen(p: Props) {
         <button className="btn" onClick={p.onAdd}>
           <Icon name="camera" />
           Add a photo
+        </button>
+        <button className="btn sec" onClick={p.onTour}>
+          <Icon name="video" />
+          Tour my home
         </button>
       </footer>
     </div>
