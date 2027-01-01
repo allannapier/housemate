@@ -1,0 +1,32 @@
+import Icon from "./Icon";
+import Logo from "./Logo";
+
+export default function FirstVisit({ onAdd, onExample }: { onAdd: () => void; onExample: () => void }) {
+  return (
+    <div className="screen">
+      <header className="bar">
+        <Logo />
+      </header>
+      <main className="welcome">
+        <div className="photo hero">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="cover" src="/example/documents.svg" alt="An open documents drawer" />
+          <span className="tag" style={{ left: 16, top: 40 }}><i />Passports</span>
+          <span className="tag" style={{ right: 16, top: 124 }}><i />Birth certificates</span>
+          <span className="tag" style={{ left: 40, bottom: 20 }}><i />Car logbook</span>
+        </div>
+        <div className="centred">
+          <h1>Snap it now.<br />Find it later.</h1>
+          <p className="muted">A drawer, the boiler, the fuse box. Housemate reads the photo and remembers what’s there.</p>
+        </div>
+      </main>
+      <footer className="dock plain">
+        <button className="btn" onClick={onAdd}>
+          <Icon name="camera" />
+          Add a photo
+        </button>
+        <button className="textbtn" onClick={onExample}>See an example home</button>
+      </footer>
+    </div>
+  );
+}

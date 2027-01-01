@@ -2,56 +2,45 @@
 
 **The housemate who actually knows where everything is — and how it works.**
 
-Photograph your boiler, fuse box, drawers and damp patches. Housemate builds your
-house manual, remembers where you put things, reminds you about services and
-batteries, and tells you honestly whether a problem can wait, needs a DIY fix,
-or needs a professional.
+Snap it now, find it later. Photograph a drawer, the boiler or the fuse box and
+Housemate reads the photo and remembers what's there and where it is.
 
 Built for the Google DeepMind / Cerebral Valley **Gemini API New Year Virtual
 Hackathon** (deadline 11 January 2027, 07:59 GMT).
 
-## The three jobs
+## How it works
 
-1. **House Manual** — photos of the boiler, appliances, meters, stopcock and fuse
-   box become a searchable manual: brand/model, quirks, reset steps, service and
-   warranty reminders, and an emergency card for 2am leaks.
-2. **Where Is It?** — photos of drawers, shelves and cupboards are indexed item
-   by item, so "where are the spare batteries?" gets an answer grounded in your
-   own house.
-3. **Is This Serious?** — photo/description triage for cracks, damp, leaks and
-   mould: urgency verdict (monitor / DIY / professional / urgent), likely cause,
-   next steps, tools, rough UK cost band and safety warnings.
+1. **Add a photo** — pick the room, add a note if you like.
+2. **Check and save** — Gemini names what it found; fix anything and save.
+3. **Find it** — search for an item and see it ringed in its photo.
+4. **Ask** — questions are answered from your own home's details.
 
-Plus **Ask Housemate**: questions answered from the house profile (your boiler
-model, your stopcock location), not generic internet advice.
+Appliances keep their model, service date and what to do if they stop working. An
+**Emergency** filter shows the stopcock, fuse box and meters. Photos that show a
+problem (damp, a leak, a crack) get a warning with an urgency level.
 
 ## How Gemini is used at runtime
 
-Every submitted project must call the Gemini API at runtime — Housemate does, in
-three server-side route handlers:
+Gemini is called from two server-side route handlers:
 
 | Route | What it does |
 |---|---|
-| `POST /api/analyse` | Sends the uploaded house photo (base64) + a structured-JSON prompt to Gemini `generateContent`. Extracts appliances, utilities, inventory items, issues and reminders into editable cards. |
-| `POST /api/ask` | Sends the question + the full house profile JSON to Gemini, which answers grounded in that profile with steps, safety notes and the profile facts it used. |
-| `POST /api/triage` | Sends a problem photo and/or description to Gemini for an urgency verdict, likely cause, steps, tools, cost band and red flags. |
-| `GET /api/status` | Reports whether Gemini is configured (drives the Live/Demo pill in the UI). |
+| `POST /api/analyse` | Sends the photo, room and note to Gemini `generateContent` and gets back structured JSON: what the photo shows, the items and their positions in it, issues and reminders. |
+| `POST /api/ask` | Sends the question and the house details (no photos) to Gemini, which answers from them with steps, a safety warning and the records it used. |
 
 - The API key is read from `GEMINI_API_KEY` **server-side only** and sent as the
   `x-goog-api-key` header. It is never exposed to the browser.
 - Model is configurable via `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
-- Responses use `responseMimeType: "application/json"` and are parsed into typed
-  records (`lib/types.ts`).
+- Gemini's reply is checked field by field before use (`lib/analysis.ts`).
 - Prompts include explicit safety rules: gas/fixed electrics/structural work =
   qualified professional; stopcock first for leaks; never invent a model number.
-- **Demo mode:** with no `GEMINI_API_KEY` set, the same routes return
-  clearly-labelled sample responses (`lib/demoResponses.ts`) so judges can click
-  through everything. The UI shows a "Demo mode" pill and badges on demo results.
+- **Without a key** the same routes return sample responses, labelled as such on
+  screen (`lib/demoResponses.ts`).
 
-The house profile lives in browser `localStorage`, seeded with a fictional demo
-house (`lib/demoHouse.ts`) so the app works instantly with no sign-up. Photos are
-downscaled in the browser (max 1280px) before upload; the API validates image
-type and size (~6MB cap).
+House details live in browser `localStorage` and photos in IndexedDB, so nothing
+needs a sign-up. "See an example home" loads a fictional house
+(`lib/exampleHome.ts`). Photos are downscaled in the browser (max 1280px) before
+upload; the API validates image type and size (~6MB cap).
 
 ## Setup
 
@@ -68,7 +57,7 @@ GEMINI_API_KEY=            # from Google AI Studio; server-side only
 GEMINI_MODEL=gemini-3.5-flash-lite   # optional override
 ```
 
-Without a key the app still runs fully in demo mode.
+Without a key the app still runs, using sample responses.
 
 ## Build
 
@@ -95,7 +84,7 @@ npm start
 
 Housemate is a guide, not a substitute for qualified tradespeople. Gas work must
 be done by a Gas Safe registered engineer; fixed electrics and structural work
-need qualified professionals. Cost bands are rough UK estimates. Demo house data
+need qualified professionals. Cost bands are rough UK estimates. Example home data
 is fictional.
 
 ## Hackathon submission checklist
@@ -104,7 +93,7 @@ is fictional.
 - [ ] Public GitHub repository (this code) — confirm no `.env` files are committed
 - [ ] Project title + one-line pitch (≤150 chars), e.g. "Housemate — photograph your house; it remembers where everything is, how it works, and whether that damp patch is serious." *(count before submitting)*
 - [ ] Project description: problem, who it helps, how it works
-- [ ] 1–2 minute public demo video (YouTube/Vimeo/Loom): drawer photo → indexed items → "where are the batteries?"; boiler photo → manual card; damp photo → triage verdict; emergency card
+- [ ] 1–2 minute public demo video (YouTube/Vimeo/Loom): drawer photo → found items → "where are the batteries?"; boiler photo → appliance card; damp photo → urgency warning; Emergency filter
 - [ ] 150–300 words on Gemini API / Google tools use (runtime integration + any starter/third-party disclosures)
 - [ ] Team members listed; eligibility/Official Rules confirmed
 - [ ] Submitted before **11 January 2027, 07:59 GMT** (aim for the evening of 10 January)
