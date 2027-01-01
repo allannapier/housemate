@@ -1,9 +1,10 @@
-// Says "this is the boiler" to real Gemini, with a photo of one, as the tour does.
+// Says "this is the boiler", then "no, that's in the garage", to real Gemini, with a photo of one,
+// as the tour does.
 // It gets its token from a running Housemate (which needs a Gemini key) and needs espeak-ng.
 // Usage: node --import tsx eval/live.mjs <base-url>
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { audioMessage, INPUT_RATE, readMessage, setupMessage, socketUrl, toBase64, toolReply, videoMessage } from "../lib/live.ts";
+import { audioMessage, INPUT_RATE, newLog, readMessage, runCalls, setupMessage, socketUrl, toBase64, videoMessage } from "../lib/live.ts";
 
 const [base] = process.argv.slice(2);
 if (!base) {
@@ -27,7 +28,8 @@ function speak(words) {
   return new Uint8Array(out.buffer);
 }
 
-const clip = speak("This is the boiler.");
+const SAID = ["This is the boiler.", "No, that's in the garage."];
+const clips = SAID.map(speak);
 const photo = (await readFile(new URL("./photos/boiler-front.jpg", import.meta.url))).toString("base64");
 
 const res = await fetch(new URL("/api/tour/token", base), { method: "POST", headers: { Origin: new URL(base).origin } });
@@ -40,10 +42,12 @@ console.log(`Token for ${session.model}`);
 
 const CHUNK = INPUT_RATE / 5; // a tenth of a second of 16-bit audio, in bytes
 const calls = [];
-let replies = 0; // spoken stretches, split by tool calls and ends of turns
+const replies = SAID.map(() => 0); // spoken stretches for each thing said, split by tool calls and ends of turns
+let said = 0; // which of SAID is being answered
 let speaking = false;
 let caption = "";
 let problem = "";
+let log = newLog();
 let timer, quiet;
 
 await new Promise((done) => {
@@ -58,7 +62,15 @@ await new Promise((done) => {
     ws.close();
     done();
   };
-  const limit = setTimeout(() => finish("Gemini did not finish within 60 seconds."), 60_000);
+  const limit = setTimeout(() => finish("Gemini did not finish within 90 seconds."), 90_000);
+
+  let tick = 0;
+  let from = 10; // the tick at which the clip starts
+  const answered = () => {
+    if (said === SAID.length - 1) return finish();
+    said++;
+    from = tick + 10;
+  };
 
   ws.onopen = () => ws.send(setupMessage(session.model));
   ws.onclose = ({ code, reason }) => finish(`The socket closed early: ${code} ${reason}`);
@@ -67,42 +79,48 @@ await new Promise((done) => {
     if (message.ready) {
       console.log("Setup accepted");
       // Like a phone: a frame every second, and sound all the time, silent around the words.
-      let tick = 0;
       timer = setInterval(() => {
         if (tick % 10 === 0) ws.send(videoMessage(photo));
         const chunk = new Uint8Array(CHUNK);
-        const from = (tick - 10) * CHUNK;
-        if (from >= 0) chunk.set(clip.subarray(from, from + CHUNK));
+        const at = (tick - from) * CHUNK;
+        if (at >= 0) chunk.set(clips[said].subarray(at, at + CHUNK));
         ws.send(audioMessage(toBase64(chunk)));
         tick++;
       }, 100);
     }
     if (message.audio.length) {
-      if (!speaking) replies++;
+      if (!speaking) replies[said]++;
       speaking = true;
       clearTimeout(quiet);
     }
     caption += message.caption;
     if (message.calls.length) {
-      calls.push(...message.calls);
+      calls.push(...message.calls.map((call) => ({ ...call, said })));
       speaking = false;
       clearTimeout(quiet);
-      ws.send(toolReply(message.calls));
+      const done = runCalls(log, message.calls);
+      log = done.log;
+      ws.send(done.reply);
     }
     if (message.turnComplete) {
       speaking = false;
       // Give a second reply the chance to turn up.
-      if (calls.length) quiet = setTimeout(finish, 8000);
+      clearTimeout(quiet);
+      if (calls.some((call) => call.said === said)) quiet = setTimeout(answered, 8000);
     }
   };
 });
 
-console.log(`Calls: ${JSON.stringify(calls.map(({ name, thing }) => ({ name, ...thing })))}`);
-console.log(`Spoken replies: ${replies}. Said: ${caption || "(nothing)"}`);
+console.log(`Calls: ${JSON.stringify(calls.map(({ name, args }) => ({ call: name, ...args })))}`);
+console.log(`Saved: ${JSON.stringify(log.things)}`);
+console.log(`Spoken replies: ${replies.join(", ")}. Said: ${caption || "(nothing)"}`);
+const [boiler] = log.things;
 const failures = [
   problem,
-  !(calls.length === 1 && /boiler/i.test(calls[0].thing?.name ?? "")) && "Expected one save_item call for the boiler.",
-  replies !== 1 && "Expected exactly one spoken reply.",
+  calls.map((c) => c.name).join() !== "save_item,update_item" && "Expected one save_item call, then one update_item.",
+  !(log.things.length === 1 && /boiler/i.test(boiler.name)) && "Expected one saved thing, the boiler.",
+  boiler?.room !== "Garage" && "Expected the boiler to be moved to the garage.",
+  replies.some((count) => count !== 1) && "Expected exactly one spoken reply to each thing said.",
 ].filter(Boolean);
 for (const failure of failures) console.error(`FAILED: ${failure}`);
 console.log(failures.length ? "Live check failed" : "Live check passed");

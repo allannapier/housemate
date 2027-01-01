@@ -70,12 +70,62 @@ async function fakeGemini(page: Page, { setup = true } = {}) {
 
 async function startTour(page: Page) {
   await page.goto("/");
+  await openTour(page);
+}
+
+async function openTour(page: Page) {
   await page.getByRole("button", { name: "Tour my home" }).click();
   await expect(page.getByText("Your camera and voice go to Google while the tour runs.")).toBeVisible();
   await page.getByRole("button", { name: "Start" }).click();
 }
 
 const live = (page: Page) => expect(page.getByText("Point at something and say what it is.")).toBeVisible();
+
+type Google = Awaited<ReturnType<typeof fakeGemini>>;
+
+let calls = 0;
+/** Gemini calls a function, and the tour answers it. */
+async function call(google: Google, name: "save_item" | "update_item", args: object) {
+  await expect.poll(() => google.of("video").length).toBeGreaterThan(0); // so there is a still
+  const before = google.replies().length;
+  google.say({ toolCall: { functionCalls: [{ id: `c${++calls}`, name, args }] } });
+  await expect.poll(() => google.replies().length).toBe(before + 1);
+}
+
+const chips = (page: Page) => page.getByRole("list", { name: "Saved on this tour" }).getByRole("listitem");
+const rows = (page: Page) => page.getByRole("list", { name: "Things to save" }).getByRole("listitem");
+const names = (page: Page) => rows(page).getByRole("textbox", { name: "Name" });
+const end = (page: Page) => page.getByRole("button", { name: "End tour" }).click();
+const saveAll = (page: Page) => page.getByRole("button", { name: "Save all" });
+const onHome = (page: Page) => expect(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
+
+/** Check and save is showing, and the entry that Start added has gone. */
+async function atReview(page: Page) {
+  await expect(page.getByRole("heading", { name: "Check and save" })).toBeVisible();
+  await page.waitForFunction(() => !window.history.state?.view?.live);
+}
+
+/** Answer "Discard this tour?" with each of these in turn, and record what was asked. */
+function answers(page: Page, ...discard: boolean[]) {
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    (discard.shift() ? dialog.accept() : dialog.dismiss()).catch(() => {});
+  });
+  return asked;
+}
+
+/** A tour with one boiler, ended with the button. */
+async function reviewBoiler(page: Page) {
+  const google = await fakeGemini(page);
+  await startTour(page);
+  await live(page);
+  await call(google, "save_item", { name: "Boiler", kind: "appliance" });
+  await end(page);
+  await atReview(page);
+}
+
+const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("housemate-home-v2")!));
 
 /** A second of quiet speech, as Gemini sends it. */
 const speech = {
@@ -119,13 +169,13 @@ test("a thing said is shown as a chip with a still, and answered once", async ({
   await expect.poll(() => google.of("video").length).toBeGreaterThan(1);
   expect(google.of("video")[0].realtimeInput.video.mimeType).toBe("image/jpeg");
 
-  google.say({ toolCall: { functionCalls: [{ id: "c1", name: "save_item", args: { name: "Boiler", room: "kitchen", note: "By the door" } }] } });
-  const chip = page.getByRole("list", { name: "Saved on this tour" }).getByRole("listitem");
+  google.say({ toolCall: { functionCalls: [{ id: "c1", name: "save_item", args: { name: "Boiler", kind: "appliance", room: "kitchen", location: "By the door" } }] } });
+  const chip = chips(page);
   await expect(chip).toHaveText("BoilerKitchen · By the door");
   await expect(chip.getByRole("img", { name: "Boiler" })).toHaveAttribute("src", /^data:image\/jpeg;base64,.{1000}/);
   await expect.poll(() => google.replies().length).toBe(1);
   expect(google.replies()[0].toolResponse.functionResponses).toEqual([
-    { id: "c1", name: "save_item", response: { result: "saved", name: "Boiler" } },
+    { id: "c1", name: "save_item", response: { result: "saved", number: 1, name: "Boiler" } },
   ]);
 
   google.say(speech);
@@ -144,14 +194,243 @@ test("a thing said is shown as a chip with a still, and answered once", async ({
   expect(during.locks).toBe(1);
   expect(during.released).toBe(0);
 
-  await page.getByRole("button", { name: "End tour" }).click();
-  await expect(page.getByText("This was a trial. Nothing was added to your home.")).toBeVisible();
-  await expect(chip).toContainText("Boiler");
+  await end(page);
+  await atReview(page);
+  await expect(names(page)).toHaveValue("Boiler");
+  await expect(rows(page).getByRole("textbox", { name: "Room" })).toHaveValue("Kitchen");
+  await expect(rows(page)).toContainText("By the door");
+  await expect(rows(page).getByRole("img", { name: "Boiler" })).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
   await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   await expectAllClosed(page);
-  await page.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("housemate-home-v2"))).not.toContain("Boiler");
+  // Nothing is in the home until Save all.
+  expect(JSON.stringify(await stored(page))).not.toContain("Boiler");
+});
+
+test("several things are added and corrected, checked, saved and still there after a reload", async ({ page }) => {
+  const google = await fakeGemini(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "See an example home" }).click();
+  await openTour(page);
+  await live(page);
+
+  await call(google, "save_item", { name: "Stopcock", kind: "utility", location: "Under the sink" });
+  await call(google, "save_item", { name: "Boiler", kind: "appliance", room: "kitchen" });
+  await call(google, "save_item", { name: "Paint tins", kind: "place", room: "kitchen", note: "Hall colour" });
+  await call(google, "update_item", { number: 3, room: "conservatory", location: "Top shelf" });
+  await expect(chips(page)).toHaveCount(3);
+  await expect(chips(page).nth(2)).toHaveText("Paint tinsConservatory · Top shelf · Hall colour");
+  await end(page);
+  await atReview(page);
+
+  await expect(rows(page)).toHaveCount(3);
+  await names(page).first().fill("");
+  await expect(saveAll(page)).toBeDisabled();
+  await names(page).first().fill("Main stopcock");
+  await rows(page).first().getByRole("textbox", { name: "Room" }).fill("utility room");
+  await page.getByRole("button", { name: "Remove Boiler" }).click();
+  await expect(rows(page)).toHaveCount(2);
+  await saveAll(page).click();
+
+  await expect(page.getByRole("heading", { name: "Your home" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Your home" })).toBeVisible();
+  const home = await stored(page);
+  expect(home.example).toBe(false);
+  expect(home.reminders).toEqual([]);
+  expect(home.records.map((r: any) => [r.name, r.kind, r.room, r.location, r.notes])).toEqual([
+    ["Main stopcock", "utility", "Utility room", "Under the sink", undefined],
+    ["Paint tins", "place", "Conservatory", "Top shelf", "Hall colour"],
+  ]);
+  await expect(page.getByRole("img", { name: "Paint tins" })).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
+  await page.getByRole("button", { name: "Emergency" }).click();
+  await expect(page.getByRole("button", { name: /Main stopcock/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Paint tins/ })).toHaveCount(0);
+
+  // A second tour adds to this home and keeps what was there.
+  await openTour(page);
+  await live(page);
+  await call(google, "save_item", { name: "Fuse box", kind: "utility" });
+  await end(page);
+  await atReview(page);
+  await saveAll(page).click();
+  await onHome(page);
+  expect((await stored(page)).records.map((r: any) => r.name)).toEqual(["Fuse box", "Main stopcock", "Paint tins"]);
+});
+
+test("editing a tour card only moves it when its location changes", async ({ page }) => {
+  const google = await fakeGemini(page);
+  await startTour(page);
+  await live(page);
+  await call(google, "save_item", { name: "Hose", kind: "place", room: "garage", location: "By the garden tap" });
+  await end(page);
+  await atReview(page);
+  await saveAll(page).click();
+
+  /** Change one field on the card, and wait for the card to show again. */
+  async function edit(label: string, value: string) {
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByLabel(label).fill(value);
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("heading", { name: "Hose reel" })).toBeVisible();
+  }
+  await page.getByRole("button", { name: /Hose/ }).click();
+  await edit("Name", "Hose reel");
+  expect((await stored(page)).records[0].room).toBe("Garage");
+  await edit("Where it is", "In the kitchen");
+  await expect.poll(async () => (await stored(page)).records[0].room).toBe("Kitchen");
+});
+
+test("a double tap on Save all adds each card once", async ({ page }) => {
+  await reviewBoiler(page);
+  await saveAll(page).evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+  await onHome(page);
+  expect((await stored(page)).records.map((r: any) => r.name)).toEqual(["Boiler"]);
+});
+
+test("if the photos can't be stored, the list stays", async ({ page }) => {
+  await reviewBoiler(page);
+  await page.evaluate(() => {
+    const { put } = IDBObjectStore.prototype;
+    // As a full disk does it: the write is accepted, then the transaction is aborted.
+    IDBObjectStore.prototype.put = function (...args) {
+      IDBObjectStore.prototype.put = put;
+      const request = put.apply(this, args);
+      this.transaction.abort();
+      return request;
+    };
+  });
+  await saveAll(page).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Couldn’t save the photos");
+  await expect(names(page)).toHaveValue("Boiler");
+  await saveAll(page).click();
+  await onHome(page);
+  expect((await stored(page)).records).toHaveLength(1);
+});
+
+test("removing every row keeps the example home, and the tour can start again", async ({ page }) => {
+  const google = await fakeGemini(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "See an example home" }).click();
+  await openTour(page);
+  await live(page);
+  await call(google, "save_item", { name: "Boiler" });
+  await end(page);
+  await atReview(page);
+  await page.getByRole("button", { name: "Remove Boiler" }).click();
+  await expect(page.getByText("Nothing to save.")).toBeVisible();
+  await expect(saveAll(page)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Start again" }).click();
+  await live(page);
+  await expect(chips(page)).toHaveCount(0);
+  await end(page);
+  await atReview(page);
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("heading", { name: "Example home" })).toBeVisible();
+  expect((await stored(page)).example).toBe(true);
+});
+
+test("Back during a tour goes to Check and save, and Back there asks before discarding", async ({ page }) => {
+  const asked = answers(page, false, false, true);
+  await page.addInitScript(() => {
+    const push = History.prototype.pushState;
+    (window as any).pushes = 0;
+    History.prototype.pushState = function (...args) {
+      (window as any).pushes++;
+      return push.apply(this, args);
+    };
+  });
+  const pushes = () => page.evaluate(() => (window as any).pushes as number);
+  const google = await fakeGemini(page);
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Tour my home" })).toBeVisible();
+  expect(await pushes()).toBe(0);
+  await openTour(page);
+  await live(page);
+  await call(google, "save_item", { name: "Boiler" });
+  const address = page.url();
+
+  await page.goBack();
+  await atReview(page);
+  await expect(names(page)).toHaveValue("Boiler");
+  await expectAllClosed(page);
+  expect(asked).toEqual([]);
+  expect(await pushes()).toBe(2); // the two taps
+
+  // Saying no, twice, comes back here each time.
+  for (let times = 1; times <= 2; times++) {
+    await page.goBack();
+    await expect.poll(() => asked.length).toBe(times);
+    await page.waitForFunction(() => window.history.state?.view?.name === "tour");
+    await expect(names(page)).toHaveValue("Boiler");
+    expect(page.url()).toBe(address);
+  }
+  await page.goBack();
+  await onHome(page);
+  expect(asked).toEqual(Array(3).fill("Discard this tour?"));
+  expect(page.url()).toBe(address);
+  expect(await pushes()).toBe(2);
+
+  // Home is the first entry again.
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+});
+
+test("End tour leaves no spare entry: one Back asks, and one more after that leaves the site", async ({ page }) => {
+  const asked = answers(page, true);
+  await reviewBoiler(page);
+  await page.goBack();
+  await onHome(page);
+  expect(asked).toHaveLength(1);
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+});
+
+test("Close asks once, and keeps everything if refused", async ({ page }) => {
+  const asked = answers(page, false, true);
+  await reviewBoiler(page);
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(names(page)).toHaveValue("Boiler");
+  await page.getByRole("button", { name: "Close" }).click();
+  await onHome(page);
+  expect(asked).toHaveLength(2);
+  // With nothing captured, there is nothing to ask about.
+  await page.getByRole("button", { name: "Tour my home" }).click();
+  await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+  await onHome(page);
+  expect(asked).toHaveLength(2);
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+});
+
+test("after Save all, one Back from home leaves the site", async ({ page }) => {
+  const asked = answers(page);
+  await reviewBoiler(page);
+  await saveAll(page).click();
+  await onHome(page);
+  await page.waitForFunction(() => !window.history.state?.view);
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+  expect(asked).toEqual([]);
+});
+
+test("the tour's code is only loaded on tap", async ({ page }) => {
+  const scripts: Promise<string>[] = [];
+  page.on("response", (res) => {
+    if (res.url().endsWith(".js")) scripts.push(res.text().catch(() => ""));
+  });
+  const loaded = async () => (await Promise.all(scripts)).some((js) => js.includes("BidiGenerateContentConstrained"));
+
+  await page.goto("/", { waitUntil: "networkidle" });
+  expect(scripts.length).toBeGreaterThan(0);
+  expect(await loaded()).toBe(false);
+  await page.getByRole("button", { name: "Tour my home" }).click();
+  await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
+  await expect.poll(loaded).toBe(true);
 });
 
 test("speech still queued is dropped when interrupted, and on End", async ({ page }) => {
@@ -176,16 +455,16 @@ for (const [what, drop, message] of [
   ["a used-up quota", (g: any) => g.socket.close({ code: 1011, reason: "You exceeded your current quota" }), "Gemini is busy right now."],
   ["Google ending the session", (g: any) => g.say({ goAway: { timeLeft: "10s" } }), "Google ended the session."],
 ] as const) {
-  test(`${what} ends the tour, says so and keeps the chip`, async ({ page }) => {
+  test(`${what} ends the tour, says so and goes to Check and save`, async ({ page }) => {
     const google = await fakeGemini(page);
     await startTour(page);
     await live(page);
-    google.say({ toolCall: { functionCalls: [{ id: "c1", name: "save_item", args: { name: "Boiler" } }] } });
-    await expect(page.getByRole("listitem")).toContainText("Boiler");
+    await call(google, "save_item", { name: "Boiler" });
 
     drop(google);
     await expect(page.getByRole("main").getByRole("alert")).toContainText(message);
-    await expect(page.getByRole("listitem")).toContainText("Boiler");
+    await atReview(page);
+    await expect(names(page)).toHaveValue("Boiler");
     await expectAllClosed(page);
   });
 }
@@ -199,16 +478,22 @@ test("locking the screen ends the tour", async ({ page }) => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect(page.getByRole("main").getByRole("alert")).toContainText("screen locked");
+  await atReview(page);
   await expectAllClosed(page);
 });
 
-test("the back button closes everything", async ({ page }) => {
+test("Back with nothing captured closes everything, and Back again just goes home", async ({ page }) => {
+  const asked = answers(page);
   await fakeGemini(page);
   await startTour(page);
   await live(page);
   await page.goBack();
-  await expect(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
+  await atReview(page);
+  await expect(page.getByText("Nothing to save.")).toBeVisible();
   await expectAllClosed(page);
+  await page.goBack();
+  await onHome(page);
+  expect(asked).toEqual([]);
 });
 
 test("the tour stops at 9 minutes", async ({ page }) => {
@@ -220,6 +505,7 @@ test("the tour stops at 9 minutes", async ({ page }) => {
   await expect(page.getByRole("button", { name: "End tour" })).toBeVisible();
   await page.clock.fastForward("00:11");
   await expect(page.getByRole("main").getByRole("alert")).toContainText("9 minute limit");
+  await expect(page.getByRole("heading", { name: "Check and save" })).toBeVisible();
   await expectAllClosed(page);
 });
 

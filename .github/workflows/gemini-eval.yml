@@ -47,7 +47,8 @@ jobs:
           cat server.log
           exit $status
 
-  # One spoken "this is the boiler" to the live model, through the tour's own token route.
+  # "This is the boiler", then "no, that's in the garage", spoken to the live model,
+  # through the tour's own token route.
   # Run by hand, it fails without the key instead of passing as skipped.
   live:
     runs-on: ubuntu-latest
@@ -74,7 +75,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y espeak-ng
       - if: env.HAS_KEY == 'true'
         run: npm ci && npm run build
-      - name: Say "this is the boiler"
+      - name: Add something by voice, then correct it
         if: env.HAS_KEY == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
