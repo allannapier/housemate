@@ -147,6 +147,22 @@ test("lookup says so when Gemini did not search", async () => {
   assert.equal(body.searched, false);
 });
 
+test("lookup shows why search was refused, not just what the fallback said", async () => {
+  search(400, 404);
+  const res = await lookup(request("/api/lookup", product));
+  const body = await res.json();
+  assert.equal(res.status, 429);
+  assert.match(body.error, /not included on this Gemini key/);
+  assert.match(body.detail, / 400, gemini-2\.5-flash-lite 404$/);
+});
+
+test("lookup asks you to try again when the fallback breaks", async () => {
+  search(429, 500);
+  const res = await lookup(request("/api/lookup", product));
+  assert.equal(res.status, 502);
+  assert.match((await res.json()).error, /try again/);
+});
+
 test("lookup reports a quota error, and needs a key and a product", async () => {
   search(429, 429);
   assert.equal((await lookup(request("/api/lookup", product))).status, 429);

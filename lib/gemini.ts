@@ -17,7 +17,8 @@ interface GeminiPart {
 }
 
 export class GeminiError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** `tried` names each model and the status it returned, when more than one was asked. */
+  constructor(message: string, readonly status: number, readonly tried?: string) {
     super(message);
   }
 }
@@ -41,13 +42,16 @@ async function failure(res: Response) {
 const answerText = (parts?: { text?: string; thought?: boolean }[]) =>
   parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim();
 
-/** On the free tier the newest models have no Search; this one does. */
+/** On the free tier the newest models have no Search. This one does, but only for keys that have used 2.5 before. */
 const FREE_SEARCH_MODEL = "gemini-2.5-flash-lite";
 
 interface GroundingMetadata {
   searchEntryPoint?: { renderedContent?: string };
   groundingChunks?: { web?: { uri?: string; title?: string } }[];
 }
+
+/** Statuses that mean this model or key can't do the request, not that something broke. */
+const REFUSED = [400, 403, 404, 429];
 
 /** Ask Gemini with Google Search. The reply is prose, shown to the user exactly as written. */
 export async function geminiSearch(parts: GeminiPart[]) {
@@ -57,9 +61,16 @@ export async function geminiSearch(parts: GeminiPart[]) {
   const body = { contents: [{ role: "user", parts }], tools: [{ google_search: {} }], generationConfig: { temperature: 0.2 } };
   const first = process.env.GEMINI_SEARCH_MODEL?.trim() || geminiModel();
   let res = await post(first, key, body);
-  if ([400, 403, 404, 429].includes(res.status) && first !== FREE_SEARCH_MODEL) {
-    console.warn(`Search failed on ${first}, trying ${FREE_SEARCH_MODEL}:`, (await failure(res)).message);
+  if (REFUSED.includes(res.status) && first !== FREE_SEARCH_MODEL) {
+    const refusal = await failure(res);
+    console.warn(`Search failed on ${first}, trying ${FREE_SEARCH_MODEL}:`, refusal.message);
     res = await post(FREE_SEARCH_MODEL, key, body);
+    if (REFUSED.includes(res.status)) {
+      // Report why the chosen model refused; the fallback's reason would hide it.
+      const tried = `${first} ${refusal.status}, ${FREE_SEARCH_MODEL} ${res.status}`;
+      console.warn((await failure(res)).message);
+      throw new GeminiError(refusal.message, refusal.status, tried);
+    }
   }
   if (!res.ok) throw await failure(res);
 
