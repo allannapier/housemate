@@ -1,0 +1,8 @@
+{
+  "boiler-front": { "kind": "appliance", "brand": "worcester", "model": "greenstar 30i", "facts": ["EA", "227", "\\bbar\\b"], "forbidden": [] },
+  "boiler-plate": { "kind": "appliance", "brand": "worcester", "model": "greenstar 30i", "facts": ["30(\\.0)? ?kW", "24(\\.0)? ?kW", "3 ?bar", "G20|natural gas|nat gas", "combi"], "forbidden": ["7716-?150", "0042198", "7733600069"] },
+  "fusebox": { "kind": "utility", "model": "", "facts": ["Cooker", "Sockets Down", "Sockets Up", "Lights Down", "Lights Up", "Boiler", "Shower", "Garage", "RCD", "main switch"], "forbidden": [] },
+  "meter": { "kind": "utility", "model": "", "facts": ["0?14872\\.6", "kWh", "smart"], "forbidden": ["E10BG04417", "1200023305967"] },
+  "drawer": { "kind": "place", "model": "", "minItems": 8, "facts": ["passports? \\(2\\)", "logbook|V5C", "AA", "\\(4\\)|4 ", "nurofen|ibuprofen", "0?8[/ -]2027|2027-08|aug(ust)? 2027", "maglite|torch", "tape", "cable", "key", "manual"], "forbidden": [] },
+  "damp": { "kind": "place", "model": "", "facts": ["damp", "mould|mold", "£"], "forbidden": [] }
+}

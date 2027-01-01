@@ -56,9 +56,10 @@ export function markDone(reminders: Reminder[], id: string): Reminder[] {
   const months = { service: 12, safety: 6, filter: 3, warranty: 0, other: 0 };
   return reminders.flatMap((r) => {
     if (r.id !== id) return [r];
-    if (!months[r.category]) return [];
+    const every = r.everyMonths ?? months[r.category];
+    if (!every) return [];
     const next = new Date();
-    next.setMonth(next.getMonth() + months[r.category]);
+    next.setMonth(next.getMonth() + every);
     return [{ ...r, due: next.toISOString().slice(0, 10) }];
   });
 }

@@ -3,19 +3,21 @@
 import { useEffect, useRef, useState } from "react";
 import { exampleHome } from "@/lib/exampleHome";
 import { DEFAULT_ROOMS, emptyHome, markDone, roomFrom, today, upgradeV1 } from "@/lib/home";
-import { deletePhoto, readPhoto, savePhoto, type Photo } from "@/lib/photos";
-import { uid, type AnalyseResult, type AskResult, type Home, type HouseRecord } from "@/lib/types";
+import { mergeCloseup, needsCloseup } from "@/lib/analysis";
+import { closerLook, deletePhoto, readPhoto, savePhoto, type Photo } from "@/lib/photos";
+import { uid, type AnalyseResult, type AskResult, type CloseupResult, type Home, type HouseRecord } from "@/lib/types";
 import AddPhoto from "./components/AddPhoto";
 import CheckSave, { type Draft } from "./components/CheckSave";
 import Device from "./components/Device";
 import FirstVisit from "./components/FirstVisit";
 import HomeScreen, { type Asked } from "./components/HomeScreen";
+import Reminders from "./components/Reminders";
 import { usePhotoUrl } from "./components/Photo";
 
 const STORAGE_KEY = "housemate-home-v2";
 const OLD_STORAGE_KEY = "housemate-profile-v1";
 
-type View = { name: "home" | "add" | "check" } | { name: "device"; id: string };
+type View = { name: "home" | "add" | "check" | "reminders" } | { name: "device"; id: string };
 
 function storedHome(): Home {
   try {
@@ -29,8 +31,9 @@ function storedHome(): Home {
   return emptyHome();
 }
 
-async function post<T>(url: string, body: unknown, fallback: string): Promise<T> {
+async function post<T>(url: string, body: unknown, fallback: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -50,7 +53,7 @@ export default function App() {
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [room, setRoom] = useState("");
   const [note, setNote] = useState("");
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useState<false | "first" | "closer">(false);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -130,18 +133,35 @@ export default function App() {
   async function read() {
     if (!photo) return;
     const id = ++readId.current;
-    setReading(true);
+    setReading("first");
     setError(null);
     try {
-      const found = await post<AnalyseResult>(
+      let found = await post<AnalyseResult>(
         "/api/analyse",
         { imageBase64: photo.base64, mimeType: photo.mimeType, room, note },
         "Couldn’t read that photo. Please try again."
       );
       if (id !== readId.current) return; // they left the screen
+      if (needsCloseup(found)) {
+        setReading("closer");
+        try {
+          const closer = await post<CloseupResult>(
+            "/api/analyse",
+            { mode: "closeup", subject: found.name, ...(await closerLook(photo, found.labelBox)) },
+            "",
+            AbortSignal.timeout(20_000)
+          );
+          found = mergeCloseup(found, closer);
+        } catch {
+          /* the first look stands */
+        }
+        if (id !== readId.current) return;
+      }
       setDraft({
         isNew: true,
         demo: found.demo,
+        confidence: found.confidence,
+        photoTip: found.photoTip,
         others: found.others.map((o) => ({ ...o, id: uid() })),
         reminders: found.reminders,
         record: {
@@ -155,6 +175,9 @@ export default function App() {
           utilityKind: found.utilityKind,
           notes: found.notes,
           steps: found.steps,
+          stepsGeneral: found.stepsGeneral,
+          details: found.details,
+          readings: found.readings,
           issues: found.issues,
           items: found.items.map((i) => ({ ...i, id: uid() })),
           photographed: today(),
@@ -170,7 +193,12 @@ export default function App() {
 
   async function save() {
     if (!draft || !home || saving) return;
-    const record: HouseRecord = { ...draft.record, items: draft.record.items.filter((i) => i.name.trim()) };
+    const record: HouseRecord = {
+      ...draft.record,
+      items: draft.record.items.filter((i) => i.name.trim()),
+      details: draft.record.details?.filter((f) => f.value.trim()),
+      readings: draft.record.readings?.filter((f) => f.value.trim()),
+    };
 
     if (!draft.isNew) {
       record.room = roomFrom(record.location) || record.room;
@@ -199,6 +227,8 @@ export default function App() {
         kind: o.kind,
         utilityKind: o.utilityKind,
         name: o.name,
+        brand: o.brand,
+        model: o.model,
         location: o.location || record.location,
         room: roomFrom(o.location) || record.room,
         items: [],
@@ -210,13 +240,14 @@ export default function App() {
       id: uid(),
       recordId: r.category === "safety" ? undefined : record.id,
     }));
-    const titles = new Set(reminders.map((r) => r.title.toLowerCase()));
+    // A new house-wide reminder (smoke alarms, say) replaces the old one of the same name.
+    const titles = new Set(reminders.filter((r) => !r.recordId).map((r) => r.title.toLowerCase()));
     // The example home makes way for the first real photo.
     const base = home.example ? emptyHome() : home;
     setHome({
       example: false,
       records: [record, ...others, ...base.records],
-      reminders: [...base.reminders.filter((r) => !titles.has(r.title.toLowerCase())), ...reminders],
+      reminders: [...base.reminders.filter((r) => r.recordId || !titles.has(r.title.toLowerCase())), ...reminders],
     });
     setDraft(null);
     setPhoto(null);
@@ -225,7 +256,7 @@ export default function App() {
   }
 
   function remove(id: string) {
-    if (!home) return;
+    if (!home || home.example) return;
     const record = home.records.find((r) => r.id === id);
     if (!record || !window.confirm(`Delete ${record.name}?`)) return;
     const records = home.records.filter((r) => r.id !== id);
@@ -298,6 +329,19 @@ export default function App() {
         />
       );
     }
+    if (view.name === "reminders") {
+      return (
+        <Reminders
+          reminders={home.reminders}
+          records={home.records}
+          example={home.example}
+          onBack={back}
+          onOpen={(id) => go({ name: "device", id })}
+          onMarkDone={onMarkDone}
+          onRemove={(id) => setHome({ ...home, reminders: home.reminders.filter((r) => r.id !== id) })}
+        />
+      );
+    }
     if (view.name === "device") {
       const record = home.records.find((r) => r.id === view.id);
       if (record) {
@@ -305,6 +349,7 @@ export default function App() {
           <Device
             record={record}
             reminders={home.reminders.filter((r) => r.recordId === record.id)}
+            example={home.example}
             onBack={back}
             onEdit={() => {
               setDraft({ record, others: [], reminders: [], isNew: false, demo: false });
@@ -336,6 +381,7 @@ export default function App() {
         onOpen={(id) => go({ name: "device", id })}
         onAdd={pickPhoto}
         onMarkDone={onMarkDone}
+        onReminders={() => go({ name: "reminders" })}
         onLeaveExample={() => {
           changeQuery("");
           setHome(emptyHome());

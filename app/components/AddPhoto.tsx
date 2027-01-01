@@ -8,7 +8,7 @@ interface Props {
   rooms: string[];
   room: string;
   note: string;
-  reading: boolean;
+  reading: false | "first" | "closer";
   error: string | null;
   onRoom: (room: string) => void;
   onNote: (note: string) => void;
@@ -40,6 +40,12 @@ export default function AddPhoto(p: Props) {
         <div className="photo hero">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img className="cover" src={p.photoUrl} alt="Your photo" />
+          {p.reading && (
+            <div className="reading" role="status">
+              <span className="spinner" />
+              {p.reading === "first" ? "Gemini is reading your photo…" : "Gemini is taking a closer look at the small print…"}
+            </div>
+          )}
         </div>
         <div>
           <span className="l">Which room?</span>
@@ -87,10 +93,11 @@ export default function AddPhoto(p: Props) {
             onChange={(e) => p.onNote(e.target.value)}
           />
         </div>
+        <p className="muted small">Gemini reads the photo. It’s saved only on this phone.</p>
         {p.error && <p className="error" role="alert">{p.error}</p>}
       </main>
       <footer className="dock">
-        <button className="btn" onClick={p.onRead} disabled={p.reading}>
+        <button className="btn" onClick={p.onRead} disabled={!!p.reading}>
           {p.reading ? "Reading the photo…" : <>Read this photo<Icon name="arrow" /></>}
         </button>
       </footer>

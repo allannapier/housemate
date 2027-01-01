@@ -2,9 +2,10 @@ import { shortDate } from "@/lib/home";
 import type { Hit } from "@/lib/search";
 import { cardSubtitle } from "@/lib/home";
 import type { AskResult, HouseRecord } from "@/lib/types";
+import GeminiNote from "./GeminiNote";
 import Icon from "./Icon";
 import { FoundPhoto } from "./Photo";
-import { RecordRows, Steps } from "./Rows";
+import { RecordRows, Steps, URGENCY } from "./Rows";
 
 const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
@@ -65,12 +66,13 @@ interface AnswerProps {
   error?: string;
   result?: AskResult;
   records: HouseRecord[];
+  example: boolean;
   onOpen: (id: string) => void;
   onRetry: () => void;
 }
 
-export function Answer({ loading, error, result, records, onOpen, onRetry }: AnswerProps) {
-  if (loading) return <p className="muted" role="status">Thinking…</p>;
+export function Answer({ loading, error, result, records, example, onOpen, onRetry }: AnswerProps) {
+  if (loading) return <p className="muted" role="status">Gemini is thinking…</p>;
   if (error || !result) {
     return (
       <>
@@ -83,16 +85,25 @@ export function Answer({ loading, error, result, records, onOpen, onRetry }: Ans
   return (
     <>
       <section className="answer" aria-live="polite">
+        {result.urgency && <span className={`urgency ${result.urgency}`}>{URGENCY[result.urgency]}</span>}
         <h1>{result.title}</h1>
         <p>{result.answer}</p>
         {!!result.steps.length && <Steps steps={result.steps} />}
+        {result.callPro && <p><b>Call a professional:</b> {result.callPro}</p>}
+        {result.cost && <p><b>Rough cost (estimate):</b> {result.cost}</p>}
         {result.safety && (
           <div className="warn">
             <Icon name="warning" />
             <p>{result.safety}</p>
           </div>
         )}
-        {result.demo && <p className="muted small">Sample answer. No Gemini key is set.</p>}
+        {result.demo ? (
+          <p className="muted small">Sample answer. No Gemini key is set.</p>
+        ) : (
+          <GeminiNote>
+            {example ? "Live answer by Gemini, using the made-up example home" : "Answered by Gemini from your home"}
+          </GeminiNote>
+        )}
       </section>
       {!!sources.length && (
         <div>
