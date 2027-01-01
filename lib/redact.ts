@@ -16,7 +16,10 @@ const PATTERNS = [
 ];
 
 export function redact(text: string): string {
-  return PATTERNS.reduce((out, pattern) => out.replace(pattern, ""), text)
+  const cut = PATTERNS.reduce((out, pattern) => out.replace(pattern, ""), text);
+  // Only tidy up after a removal, so readings like "-18°C" are left as written.
+  if (cut === text) return text;
+  return cut
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s,;:·-]+|[\s,;:·-]+$/g, "");
 }

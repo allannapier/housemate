@@ -45,7 +45,7 @@ Other fields:
 - steps: only for an appliance or utility: what to do if it stops working, at most 4 short steps. Make them specific to the model if you know it. If the model is unknown or you are not sure of its procedure, give general steps for that type and set stepsGeneral to true.
 - others: other appliances or utilities clearly visible besides the main subject, with brand and model where readable.
 - issues: only if a problem is visible (damp, mould, crack, leak, corrosion, damage): title, likely cause, urgency, advice (the next step) and cost (a rough UK band such as "£80–£250").
-- maintenance: at most 3 worthwhile recurring or dated tasks: title, category, everyMonths (0 if one-off) and due (YYYY-MM-DD, only when a date is visible on a sticker, label or pack; otherwise "").
+- maintenance: at most 3 worthwhile recurring or dated tasks: title, category, everyMonths (0 if one-off) and due (YYYY-MM-DD: the next due or expiry date, only when it is visible on a sticker, label or pack; otherwise ""). A "last serviced" or manufacture date is not a due date.
 - photoTip: if a closer or different photo would reveal something important that you could not read, one specific suggestion, e.g. "Photograph the rating plate inside the door for the exact model." Otherwise "".
 - label_box_2d: for an appliance or utility, the region holding the label, rating plate, display or small print, as [ymin,xmin,ymax,xmax] scaled 0-1000.
 Empty arrays are fine.

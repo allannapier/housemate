@@ -59,8 +59,13 @@ test("never keeps serial, account or document numbers or postcodes", () => {
   assert.equal(r.items[0].detail, "card");
 });
 
+test("document numbers read off a page are dropped too", () => {
+  const raw = { kind: "place", readings: [{ label: "Cover", value: "Passport 123456789" }] };
+  assert.equal(parseAnalysis(raw, "", now).readings[0].value, "Passport");
+});
+
 test("redaction leaves useful text alone", () => {
-  for (const kept of ["Greenstar 30i", "WAJ2800?GB", "Call 0800 111 999", "EXP 08/2027", "RCD 63A 30mA"]) {
+  for (const kept of ["Greenstar 30i", "WAJ2800?GB", "Call 0800 111 999", "EXP 08/2027", "RCD 63A 30mA", "-18°C"]) {
     assert.equal(redact(kept), kept);
   }
   assert.equal(redactItem("Nurofen 200mg (2)"), "Nurofen 200mg (2)");

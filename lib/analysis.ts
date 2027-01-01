@@ -28,11 +28,11 @@ export function toBox(v: unknown): Box | undefined {
   return x2 > x1 && y2 > y1 ? { x: x1, y: y1, w: x2 - x1, h: y2 - y1 } : undefined;
 }
 
-function facts(v: unknown): Fact[] {
+function facts(v: unknown, clean = redact): Fact[] {
   return list(v)
     .map((f) => ({
       label: text(f?.label, 60),
-      value: redact(text(f?.value, 160)),
+      value: clean(text(f?.value, 160)),
       confidence: oneOf(f?.confidence, CONFIDENCES, "medium"),
     }))
     .filter((f) => f.label && f.value && !sensitiveLabel(f.label));
@@ -69,8 +69,9 @@ export function parseAnalysis(raw: any, room: string, now = new Date()): Analyse
     utilityKind: kind === "utility" ? oneOf(raw?.utilityKind, UTILITY_KINDS, "other") : undefined,
     confidence: oneOf(raw?.confidence, CONFIDENCES, "medium"),
     notes: redact(text(raw?.notes, 300)) || undefined,
-    details: facts(raw?.details),
-    readings: facts(raw?.readings),
+    // In a drawer or on a shelf, long numbers belong to documents.
+    details: facts(raw?.details, kind === "place" ? redactItem : redact),
+    readings: facts(raw?.readings, kind === "place" ? redactItem : redact),
     photoTip: text(raw?.photoTip, 200) || undefined,
     labelBox: toBox(raw?.label_box_2d),
     steps: list(raw?.steps).map((s) => text(s)).filter(Boolean).slice(0, 6),
