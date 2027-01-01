@@ -3,17 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import {
   audioMessage,
+  cancelCalls,
   fromBase64,
   INPUT_RATE,
+  newLog,
   OUTPUT_RATE,
   readMessage,
+  runCalls,
   setupMessage,
   sharpness,
   socketUrl,
   toBase64,
-  toolReply,
   videoMessage,
-  type Thing,
+  type Capture,
 } from "@/lib/live";
 import GeminiNote from "./GeminiNote";
 import Icon from "./Icon";
@@ -26,16 +28,11 @@ const RECENT_FRAMES = 4;
 
 const NO_START = "Couldn’t start the tour. Please try again.";
 
-interface Saved extends Thing {
-  id: string;
-  still?: string;
-}
-
 interface Events {
   live: () => void;
   caption: (text: string) => void;
-  saved: (things: Saved[]) => void;
-  cancelled: (ids: string[]) => void;
+  /** Everything captured so far, after a change. */
+  things: (things: Capture[]) => void;
   /** The tour stopped by itself, not because stop() was called. */
   ended: (why: string) => void;
 }
@@ -69,6 +66,7 @@ function openSession(video: HTMLVideoElement, on: Events) {
   let playAt = 0;
   let caption = "";
   let turnOver = false;
+  let log = newLog();
 
   const canvas = document.createElement("canvas");
   const small = document.createElement("canvas");
@@ -168,10 +166,15 @@ function openSession(video: HTMLVideoElement, on: Events) {
     if (message.turnComplete) turnOver = true;
     if (message.calls.length) {
       const still = [...frames].sort((a, b) => b.score - a.score)[0]?.url;
-      on.saved(message.calls.flatMap(({ id, thing }) => (thing ? [{ ...thing, id, still }] : [])));
-      send(toolReply(message.calls));
+      const done = runCalls(log, message.calls, still);
+      log = done.log;
+      on.things(log.things);
+      send(done.reply);
     }
-    if (message.cancelled.length) on.cancelled(message.cancelled);
+    if (message.cancelled.length) {
+      log = cancelCalls(log, message.cancelled);
+      on.things(log.things);
+    }
     if (message.goAway) fail("Google ended the session.");
   }
 
@@ -250,93 +253,170 @@ function openSession(video: HTMLVideoElement, on: Events) {
   return { stop };
 }
 
-export default function Tour({ onClose }: { onClose: () => void }) {
+interface Props {
+  /** What has been captured and not yet saved. Held by the page, so the back button can't lose it. */
+  things: Capture[];
+  saving: boolean;
+  /** Why saving failed. */
+  error: string | null;
+  onThings: (things: Capture[]) => void;
+  /** Add the history entry for a running tour, so that Back ends it. */
+  onStart: () => void;
+  onSave: () => void;
+  onClose: () => void;
+}
+
+export default function Tour({ things, saving, error, onThings, onStart, onSave, onClose }: Props) {
   const [phase, setPhase] = useState<"intro" | "starting" | "live" | "ended">("intro");
   const [why, setWhy] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
-  const [saved, setSaved] = useState<Saved[]>([]);
   const video = useRef<HTMLVideoElement>(null);
   const session = useRef<{ stop: () => void } | null>(null);
+  const running = useRef(false);
+  const wasLive = useRef(false);
 
-  // Leaving the screen, by Back or otherwise, ends the tour.
-  useEffect(() => () => session.current?.stop(), []);
+  /** End a running tour: to Check and save if it got going, else back to the start. */
+  function finish(reason: string | null, byBack = false) {
+    if (!running.current) return;
+    running.current = false;
+    session.current?.stop();
+    setWhy(reason);
+    setPhase(wasLive.current ? "ended" : "intro");
+    // Back has already left the entry Start added; otherwise remove it. Not at once,
+    // because this can run as the page is closing.
+    if (!byBack) {
+      window.setTimeout(() => {
+        if (window.history.state?.view?.live) window.history.back();
+      });
+    }
+  }
+
+  useEffect(() => {
+    const onBack = () => finish(null, true);
+    window.addEventListener("popstate", onBack);
+    return () => {
+      window.removeEventListener("popstate", onBack);
+      session.current?.stop();
+    };
+    // finish only uses refs and state setters, so the first one does for good.
+  }, []);
 
   function start() {
-    let live = false;
+    onStart();
+    onThings([]);
+    running.current = true;
+    wasLive.current = false;
     setWhy(null);
     setCaption("");
-    setSaved([]);
     setPhase("starting");
     try {
       session.current = openSession(video.current!, {
         live: () => {
-          live = true;
+          wasLive.current = true;
           setPhase("live");
         },
         caption: setCaption,
-        saved: (things) => setSaved((all) => [...all, ...things]),
-        cancelled: (ids) => setSaved((all) => all.filter((s) => !ids.includes(s.id))),
-        ended: (reason) => {
-          setWhy(reason);
-          setPhase(live ? "ended" : "intro");
-        },
+        things: onThings,
+        ended: finish,
       });
     } catch {
-      setWhy(NO_START);
-      setPhase("intro");
+      finish(NO_START);
     }
   }
 
-  function end() {
-    session.current?.stop();
-    setPhase(phase === "live" ? "ended" : "intro");
-  }
-
-  const running = phase === "starting" || phase === "live";
+  const active = phase === "starting" || phase === "live";
+  const review = phase === "ended";
+  const change = (number: number, patch: Partial<Capture>) =>
+    onThings(things.map((t) => (t.number === number ? { ...t, ...patch } : t)));
 
   return (
     <>
-      <div className="tour" hidden={!running}>
+      <div className="tour" hidden={!active}>
         <video ref={video} muted playsInline aria-label="Your camera" />
         <div className="tour-over">
           {phase === "starting" && <p className="caption" role="status">Connecting to Gemini…</p>}
           {phase === "live" && (
             <p className="caption" aria-live="polite">{caption || "Point at something and say what it is."}</p>
           )}
-          <SavedList saved={saved} />
-          <button className="btn" onClick={end}>End tour</button>
+          <SavedList things={things} />
+          <button className="btn" onClick={() => finish(null)}>End tour</button>
         </div>
       </div>
 
-      {!running && (
+      {!active && (
         <div className="screen">
           <header className="bar tight">
             <button className="iconbtn" aria-label="Close" onClick={onClose}>
               <Icon name="close" />
             </button>
-            <h2>{phase === "ended" ? "Tour ended" : "Tour my home"}</h2>
+            <h2>{review ? "Check and save" : "Tour my home"}</h2>
             <span className="iconbtn" aria-hidden />
           </header>
           <main>
             {why && <p className="error" role="alert">{why}</p>}
-            {phase === "ended" ? (
-              <>
-                <SavedList saved={saved} />
-                <p className="tip">This was a trial. Nothing was added to your home.</p>
-              </>
-            ) : (
+            {!review ? (
               <>
                 <p>Walk round and say what things are, like “this is the boiler”.</p>
                 <p className="muted">Your camera and voice go to Google while the tour runs.</p>
                 <GeminiNote>Live tour by Gemini</GeminiNote>
               </>
+            ) : things.length ? (
+              <ul className="list" aria-label="Things to save">
+                {things.map((thing) => (
+                  <li className="row capture" key={thing.number}>
+                    <span className="thumb">
+                      {thing.still ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img className="cover" src={thing.still} alt={thing.name} />
+                      ) : (
+                        <span className="noimg">
+                          <Icon name="camera" />
+                        </span>
+                      )}
+                    </span>
+                    <div className="fact">
+                      <input
+                        aria-label="Name"
+                        placeholder="Name"
+                        maxLength={80}
+                        value={thing.name}
+                        onChange={(e) => change(thing.number, { name: e.target.value })}
+                      />
+                      <input
+                        className="small"
+                        aria-label="Room"
+                        placeholder="Room"
+                        maxLength={60}
+                        value={thing.room}
+                        onChange={(e) => change(thing.number, { room: e.target.value })}
+                      />
+                      {(thing.location || thing.note) && (
+                        <span className="muted small">{[thing.location, thing.note].filter(Boolean).join(" · ")}</span>
+                      )}
+                    </div>
+                    <button
+                      className="iconbtn muted"
+                      aria-label={`Remove ${thing.name || "item"}`}
+                      onClick={() => onThings(things.filter((t) => t.number !== thing.number))}
+                    >
+                      <Icon name="close" size={20} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">Nothing to save.</p>
             )}
+            {error && <p className="error" role="alert">{error}</p>}
           </main>
           <footer className="dock">
-            {phase === "ended" ? (
-              <button className="btn" onClick={onClose}>Done</button>
+            {review && things.length ? (
+              <button className="btn" onClick={onSave} disabled={saving || things.some((t) => !t.name.trim())}>
+                <Icon name="check" />
+                Save all
+              </button>
             ) : (
-              <button className="btn" onClick={start}>Start</button>
+              <button className="btn" onClick={start}>{review ? "Start again" : "Start"}</button>
             )}
           </footer>
         </div>
@@ -345,12 +425,18 @@ export default function Tour({ onClose }: { onClose: () => void }) {
   );
 }
 
-function SavedList({ saved }: { saved: Saved[] }) {
-  if (!saved.length) return null;
+function SavedList({ things }: { things: Capture[] }) {
+  const list = useRef<HTMLUListElement>(null);
+  // Keep the newest in view.
+  useEffect(() => {
+    list.current?.scrollTo(0, list.current.scrollHeight);
+  }, [things]);
+
+  if (!things.length) return null;
   return (
-    <ul className="savedlist" aria-label="Saved on this tour">
-      {saved.map((s) => (
-        <li className="saved" key={s.id}>
+    <ul className="savedlist" aria-label="Saved on this tour" ref={list}>
+      {things.map((s) => (
+        <li className="saved" key={s.number}>
           {s.still ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={s.still} alt={s.name} />
@@ -359,7 +445,7 @@ function SavedList({ saved }: { saved: Saved[] }) {
           )}
           <span>
             <b>{s.name}</b>
-            <span className="muted small">{[s.room, s.note].filter(Boolean).join(" · ")}</span>
+            <span className="muted small">{[s.room, s.location, s.note].filter(Boolean).join(" · ")}</span>
           </span>
         </li>
       ))}

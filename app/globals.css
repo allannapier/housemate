@@ -154,6 +154,11 @@ textarea.in { height: 76px; padding: 12px 16px; resize: none; }
 .saved .ic { margin-left: 16px; color: var(--accent); }
 .saved > span { min-width: 0; overflow-wrap: anywhere; }
 .saved > span > * { display: block; }
+/* Check and save */
+.row.capture { align-items: flex-start; padding: 8px 4px 8px 8px; }
+.capture .thumb { margin-top: 4px; }
+.row.capture input { height: 32px; }
+.row.capture input:first-child { font-weight: 800; }
 
 /* First visit */
 .welcome { justify-content: center; gap: 32px; padding: 0 24px; }

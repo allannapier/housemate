@@ -195,9 +195,15 @@ test("a tour token is single use, short lived and locked to the whole session", 
   assert.match(setup.systemInstruction.parts[0].text, /call save_item first/);
   assert.match(setup.systemInstruction.parts[0].text, /Never record serial numbers/);
   assert.match(setup.systemInstruction.parts[0].text, /Gas Safe/);
-  const [declared] = setup.tools[0].functionDeclarations;
-  assert.equal(declared.name, "save_item");
-  assert.equal(declared.behavior, "BLOCKING");
+  assert.match(setup.systemInstruction.parts[0].text, /call update_item first/);
+  assert.match(setup.systemInstruction.parts[0].text, /give both room and location/);
+  const declared = setup.tools[0].functionDeclarations;
+  assert.deepEqual(
+    declared.map((d: { name: string; behavior: string }) => [d.name, d.behavior]),
+    [["save_item", "BLOCKING"], ["update_item", "BLOCKING"]]
+  );
+  assert.deepEqual(declared[0].parameters.properties.kind.enum, ["place", "appliance", "utility"]);
+  assert.deepEqual(declared[1].parameters.required, ["number"]);
 });
 
 test("the tour model can be changed", async () => {

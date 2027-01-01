@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fromBase64, readMessage, sharpness, socketUrl, toBase64, toolReply } from "@/lib/live";
+import { exampleHome } from "@/lib/exampleHome";
+import { addRecords, tourRecords } from "@/lib/home";
+import { cancelCalls, fromBase64, newLog, readMessage, runCalls, sharpness, socketUrl, toBase64, type Log } from "@/lib/live";
+import type { Home } from "@/lib/types";
 import { PREVIEW_HOST } from "../next.config.mjs";
 
 const save = (id: string, args: object, name = "save_item") => ({ id, name, args });
@@ -26,30 +29,132 @@ test("reply audio, captions and turn signals are read", () => {
   assert.deepEqual(readMessage('{"toolCallCancellation":{"ids":["a"]}}').cancelled, ["a"]);
 });
 
-test("each save_item gets exactly one result back", () => {
-  const { calls } = readMessage(toolCall(save("1", { name: "Boiler" }), save("2", { name: "Stopcock" }), save("3", {}, "other")));
-  const { functionResponses } = JSON.parse(toolReply(calls)).toolResponse;
+/** Run calls as they arrive from Gemini, and read back the results sent to it. */
+function run(log: Log, ...calls: object[]) {
+  const done = runCalls(log, readMessage(toolCall(...calls)).calls, "data:still-now");
+  return { log: done.log, results: JSON.parse(done.reply).toolResponse.functionResponses };
+}
+const update = (id: string, args: object) => save(id, args, "update_item");
+
+const stopcock = { name: "Stopcock", kind: "utility", room: "kitchen", location: "Under the sink", note: "Turns clockwise" };
+
+test("each call gets exactly one result back, and each save a number and a still", () => {
+  const { log, results } = run(newLog(), save("1", { name: "Boiler", kind: "appliance" }), save("2", stopcock), save("3", {}, "other"));
   assert.deepEqual(
-    functionResponses.map((r: { id: string; name: string }) => [r.id, r.name]),
+    results.map((r: { id: string; name: string }) => [r.id, r.name]),
     [["1", "save_item"], ["2", "save_item"], ["3", "other"]]
   );
-  assert.deepEqual(functionResponses[0].response, { result: "saved", name: "Boiler" });
-  assert.ok(functionResponses[2].response.error);
+  assert.deepEqual(results[0].response, { result: "saved", number: 1, name: "Boiler" });
+  assert.ok(results[2].response.error);
+  assert.deepEqual(log.things[1], {
+    number: 2,
+    still: "data:still-now",
+    name: "Stopcock",
+    kind: "utility",
+    room: "Kitchen",
+    location: "Under the sink",
+    note: "Turns clockwise",
+  });
 });
 
-test("document numbers are removed from names and notes, and model numbers stay", () => {
-  const [call] = readMessage(
-    toolCall(save("1", { name: "Passport 533401372", note: "Number 533401372, top drawer", room: "the study" }))
-  ).calls;
-  assert.deepEqual(call.thing, { name: "Passport", note: "Number , top drawer", room: "Study" });
+test("a correction changes only what Gemini sends, and keeps the first still", () => {
+  const first = runCalls(newLog(), readMessage(toolCall(save("1", stopcock))).calls, "data:first").log;
+  const { log, results } = run(first, update("2", { number: 1, room: "the garage", location: "By the door" }));
+  assert.deepEqual(log.things, [{ ...first.things[0], room: "Garage", location: "By the door" }]);
+  assert.equal(log.things[0].still, "data:first");
+  assert.deepEqual(results[0].response, { result: "updated", number: 1, name: "Stopcock", room: "Garage", location: "By the door" });
 
-  const [washer] = readMessage(toolCall(save("2", { name: "Bosch WAJ28008GB", note: "Greenstar 30i" }))).calls;
-  assert.deepEqual(washer.thing, { name: "Bosch WAJ28008GB", note: "Greenstar 30i", room: "" });
+  const kind = run(log, update("3", { number: 1, kind: "appliance" })).log;
+  assert.equal(kind.things[0].kind, "appliance");
 });
 
-test("a call with nothing usable in it still makes a card", () => {
-  const [call] = readMessage(toolCall(save("1", { name: "533401372", room: 4 }))).calls;
-  assert.deepEqual(call.thing, { name: "New item", note: "", room: "" });
+test("fields that are empty, or emptied by cleaning, keep their old values", () => {
+  const first = run(newLog(), save("1", stopcock)).log;
+  const after = run(first, update("2", { number: 1, name: "533401372", room: " ", location: "", note: 4, kind: "shed" })).log;
+  assert.deepEqual(after.things, first.things);
+});
+
+test("a wrong number returns the list, so that Gemini can try again", () => {
+  const first = run(newLog(), save("1", stopcock)).log;
+  const { log, results } = run(first, update("2", { number: 7, room: "Garage" }));
+  assert.deepEqual(log.things, first.things);
+  assert.match(results[0].response.error, /no saved thing/);
+  assert.deepEqual(results[0].response.saved, [{ number: 1, name: "Stopcock", room: "Kitchen" }]);
+});
+
+test("a cancelled save is removed, and its number is not used again", () => {
+  const one = run(newLog(), save("1", { name: "Boiler" }), save("2", { name: "Drawer" })).log;
+  const cancelled = cancelCalls(one, ["2", "unknown"]);
+  assert.deepEqual(cancelled.things.map((t) => t.name), ["Boiler"]);
+  assert.deepEqual(run(cancelled, save("3", { name: "Shelf" })).log.things.map((t) => t.number), [1, 3]);
+});
+
+test("a cancelled correction puts the old values back", () => {
+  const first = run(newLog(), save("1", stopcock)).log;
+  const twice = run(first, update("2", { number: 1, room: "Garage" }), update("3", { number: 1, room: "Loft", name: "Tap" })).log;
+  assert.deepEqual(cancelCalls(twice, ["2", "3"]).things, first.things);
+  assert.equal(cancelCalls(twice, ["3"]).things[0].room, "Garage");
+});
+
+test("document numbers are removed from names, places and notes, and model numbers stay", () => {
+  const { log } = run(
+    newLog(),
+    save("1", { name: "Passport 533401372", note: "Number 533401372, top drawer", location: "Desk at SW1A 1AA" }),
+    save("2", { name: "Bosch WAJ28008GB", note: "Greenstar 30i", room: "533401372" })
+  );
+  assert.deepEqual(
+    log.things.map(({ name, room, location, note }) => [name, room, location, note]),
+    [["Passport", "", "Desk at", "Number , top drawer"], ["Bosch WAJ28008GB", "", "", "Greenstar 30i"]]
+  );
+});
+
+test("a room we don't know is kept as said, with a capital", () => {
+  const { log } = run(newLog(), save("1", { name: "a", room: "conservatory" }), save("2", { name: "b", room: "in the porch" }));
+  assert.deepEqual(log.things.map((t) => t.room), ["Conservatory", "Porch"]);
+});
+
+test("a call with nothing usable in it still makes a place", () => {
+  const { log } = run(newLog(), save("1", { name: "533401372", room: 4, kind: "gadget" }));
+  assert.deepEqual(log.things[0], { number: 1, still: "data:still-now", name: "New item", kind: "place", room: "", location: "", note: "" });
+});
+
+test("tour things become ordinary cards, with the room standing in for no location", () => {
+  const thing = { number: 1, name: " Fuse box ", kind: "utility" as const, room: "under stairs", location: "", note: "" };
+  const [card, drawer] = tourRecords([thing, { ...thing, number: 2, kind: "place", location: "Top shelf", note: "Spare keys" }]);
+  assert.deepEqual(
+    { ...card, id: "", photographed: "" },
+    { id: "", kind: "utility", name: "Fuse box", room: "Under stairs", location: "Under stairs", notes: undefined, items: [], photographed: "" }
+  );
+  assert.equal(drawer.location, "Top shelf");
+  assert.equal(drawer.notes, "Spare keys");
+  assert.notEqual(card.id, drawer.id);
+});
+
+test("saving a tour replaces the example home and its reminders, and keeps a real one", () => {
+  const cards = tourRecords([{ number: 1, name: "Boiler", kind: "appliance", room: "", location: "", note: "" }]);
+  const example = exampleHome();
+  assert.ok(example.reminders.length);
+  assert.deepEqual(addRecords(example, cards), { example: false, records: cards, reminders: [] });
+
+  const real: Home = {
+    example: false,
+    records: [{ id: "old", kind: "place", name: "Drawer", room: "", location: "", items: [] }],
+    reminders: [{ id: "r", title: "Smoke alarms", due: "2027-06-01", category: "safety" }],
+  };
+  const added = addRecords(real, cards);
+  assert.deepEqual(added.records, [...cards, ...real.records]);
+  assert.deepEqual(added.reminders, real.reminders);
+
+  // With nothing to save, nothing changes: the example stays.
+  assert.equal(addRecords(example, []), example);
+});
+
+test("a new house-wide reminder replaces the old one of the same name", () => {
+  const reminder = { id: "r", title: "Smoke alarms", due: "2027-06-01", category: "safety" as const };
+  const home: Home = { example: false, records: [], reminders: [reminder] };
+  const cards = tourRecords([{ number: 1, name: "Alarm", kind: "place", room: "", location: "", note: "" }]);
+  const newer = { ...reminder, id: "n", title: "smoke alarms" };
+  assert.deepEqual(addRecords(home, cards, [newer]).reminders, [newer]);
 });
 
 test("audio survives the trip through base64, and the token is escaped in the address", () => {

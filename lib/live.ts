@@ -2,12 +2,36 @@
  * The live tour: what is said to Gemini's Live API over its WebSocket, and what comes back.
  * Used by the token route (the session setup), the browser and eval/live.mjs.
  */
-import { roomFrom } from "./home";
+import { capitalise, roomFrom } from "./home";
 import { tourPrompt } from "./prompts";
 import { redactItem } from "./redact";
+import type { RecordKind } from "./types";
 
 export const INPUT_RATE = 16_000;
 export const OUTPUT_RATE = 24_000;
+
+const KINDS: RecordKind[] = ["place", "appliance", "utility"];
+
+/** What save_item and update_item can both say about a thing. */
+const FIELDS = {
+  name: { type: "STRING", description: "Short title, e.g. Boiler" },
+  kind: {
+    type: "STRING",
+    enum: KINDS,
+    description:
+      "utility: a stopcock, fuse box, meter or shut-off valve. appliance: a boiler, machine or other product. place: anything else, such as a drawer or cupboard",
+  },
+  room: { type: "STRING", description: "The room, e.g. Garage, if said or obvious" },
+  location: { type: "STRING", description: "Where exactly, e.g. Under the sink" },
+  note: { type: "STRING", description: "One other thing worth remembering" },
+};
+
+const declare = (name: string, description: string, properties: object, required: string[]) => ({
+  name,
+  description,
+  behavior: "BLOCKING",
+  parameters: { type: "OBJECT", properties, required },
+});
 
 /**
  * The whole session. It is locked into the token on the server, and Google then ignores
@@ -24,20 +48,13 @@ export function sessionSetup(model: string) {
     tools: [
       {
         functionDeclarations: [
-          {
-            name: "save_item",
-            description: "Save one thing the owner has pointed out in their home.",
-            behavior: "BLOCKING",
-            parameters: {
-              type: "OBJECT",
-              properties: {
-                name: { type: "STRING", description: "Short title, e.g. Boiler" },
-                room: { type: "STRING", description: "The room, if said or obvious" },
-                note: { type: "STRING", description: "Where it is, or one thing worth remembering" },
-              },
-              required: ["name"],
-            },
-          },
+          declare("save_item", "Save one thing the owner has pointed out in their home.", FIELDS, ["name", "kind"]),
+          declare(
+            "update_item",
+            "Correct something already saved on this tour.",
+            { number: { type: "INTEGER", description: "The number save_item returned for it" }, ...FIELDS },
+            ["number"]
+          ),
         ],
       },
     ],
@@ -59,15 +76,24 @@ export const videoMessage = (data: string) =>
 
 export interface Thing {
   name: string;
+  kind: RecordKind;
   room: string;
+  location: string;
   note: string;
+}
+
+/** A thing saved on this tour, waiting to be checked. */
+export interface Capture extends Thing {
+  /** How Gemini refers to it. Never reused, even after a cancel. */
+  number: number;
+  /** A JPEG data URL. */
+  still?: string;
 }
 
 export interface Call {
   id: string;
   name: string;
-  /** What to save, cleaned; missing for a function we don't have. */
-  thing?: Thing;
+  args: Record<string, unknown>;
 }
 
 export interface LiveMessage {
@@ -83,16 +109,6 @@ export interface LiveMessage {
   goAway: boolean;
 }
 
-const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-
-function thingFrom(args: { name?: unknown; room?: unknown; note?: unknown } = {}): Thing {
-  return {
-    name: redactItem(str(args.name, 80)) || "New item",
-    room: roomFrom(str(args.room, 60)),
-    note: redactItem(str(args.note, 200)),
-  };
-}
-
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function readMessage(raw: string): LiveMessage {
   const m: any = JSON.parse(raw);
@@ -103,27 +119,105 @@ export function readMessage(raw: string): LiveMessage {
     caption: content.outputTranscription?.text ?? "",
     interrupted: !!content.interrupted,
     turnComplete: !!content.turnComplete,
-    calls: (m.toolCall?.functionCalls ?? []).map((c: any) => ({
-      id: c.id,
-      name: c.name,
-      thing: c.name === "save_item" ? thingFrom(c.args) : undefined,
-    })),
+    calls: (m.toolCall?.functionCalls ?? []).map((c: any) => ({ id: c.id, name: c.name, args: c.args ?? {} })),
     cancelled: m.toolCallCancellation?.ids ?? [],
     goAway: !!m.goAway,
   };
 }
 
-/** One result for every call: Gemini waits for it before it speaks. */
-export const toolReply = (calls: Call[]) =>
-  JSON.stringify({
-    toolResponse: {
-      functionResponses: calls.map(({ id, name, thing }) => ({
-        id,
-        name,
-        response: thing ? { result: "saved", name: thing.name } : { error: "There is no such function." },
-      })),
-    },
+/** What has been saved so far, and how to take back each call. */
+export interface Log {
+  things: Capture[];
+  /** The last number handed out. */
+  last: number;
+  /** By call id: the values a call replaced, or no values for a save. */
+  undo: Record<string, { number: number; before?: Partial<Thing> }>;
+}
+
+export const newLog = (): Log => ({ things: [], last: 0, undo: {} });
+
+const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+/** A room we know by its usual name, or else as said, e.g. "Conservatory". */
+function roomName(said: string): string {
+  const clean = redactItem(said);
+  return roomFrom(clean) || capitalise(clean.replace(/^(in )?(the|my|our) /i, ""));
+}
+
+/** The fields a call gave, cleaned. Missing ones, and any left empty by cleaning, are left out. */
+function fieldsFrom(args: Record<string, unknown>): Partial<Thing> {
+  const fields: Partial<Thing> = {
+    name: redactItem(str(args.name, 80)),
+    kind: KINDS.find((k) => k === args.kind),
+    room: roomName(str(args.room, 60)),
+    location: redactItem(str(args.location, 120)),
+    note: redactItem(str(args.note, 200)),
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value));
+}
+
+/**
+ * Apply Gemini's calls. The reply has one result for every call: Gemini waits for it
+ * before it speaks. `still` is kept with anything saved; a correction keeps the first one.
+ */
+export function runCalls(log: Log, calls: Call[], still?: string): { log: Log; reply: string } {
+  let { things, last } = log;
+  const undo = { ...log.undo };
+
+  const functionResponses = calls.map(({ id, name, args }) => {
+    let response: object = { error: "There is no such function." };
+    if (name === "save_item") {
+      const thing: Capture = {
+        name: "New item",
+        kind: "place",
+        room: "",
+        location: "",
+        note: "",
+        ...fieldsFrom(args),
+        number: ++last,
+        still,
+      };
+      things = [...things, thing];
+      undo[id] = { number: thing.number };
+      response = { result: "saved", number: thing.number, name: thing.name };
+    } else if (name === "update_item") {
+      const old = things.find((t) => t.number === Number(args.number));
+      if (old) {
+        const changes = fieldsFrom(args);
+        const thing = { ...old, ...changes };
+        things = things.map((t) => (t === old ? thing : t));
+        undo[id] = {
+          number: old.number,
+          before: Object.fromEntries(Object.keys(changes).map((key) => [key, old[key as keyof Thing]])),
+        };
+        response = { result: "updated", number: thing.number, name: thing.name, room: thing.room, location: thing.location };
+      } else {
+        // With the list, Gemini can try again with the right number.
+        response = {
+          error: "There is no saved thing with that number.",
+          saved: things.map(({ number, name, room }) => ({ number, name, room })),
+        };
+      }
+    }
+    return { id, name, response };
   });
+
+  return { log: { things, last, undo }, reply: JSON.stringify({ toolResponse: { functionResponses } }) };
+}
+
+/** Gemini has withdrawn these calls: drop what they saved and put back what they changed. */
+export function cancelCalls(log: Log, ids: string[]): Log {
+  let { things } = log;
+  // Newest first, so that the oldest values are the ones left.
+  for (const id of [...ids].reverse()) {
+    const done = log.undo[id];
+    if (!done) continue;
+    things = done.before
+      ? things.map((t) => (t.number === done.number ? { ...t, ...done.before } : t))
+      : things.filter((t) => t.number !== done.number);
+  }
+  return { ...log, things };
+}
 
 export function toBase64(bytes: Uint8Array): string {
   let binary = "";
