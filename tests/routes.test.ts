@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { POST as analyse } from "@/app/api/analyse/route";
 import { POST as ask } from "@/app/api/ask/route";
 import { POST as lookup } from "@/app/api/lookup/route";
+import { POST as tourToken } from "@/app/api/tour/token/route";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -153,4 +154,79 @@ test("lookup reports a quota error, and needs a key and a product", async () => 
   assert.equal((await lookup(request("/api/lookup", {}))).status, 400);
   delete process.env.GEMINI_API_KEY;
   assert.equal((await lookup(request("/api/lookup", product))).status, 503);
+});
+
+const tourRequest = (origin?: string) =>
+  new NextRequest("http://test/api/tour/token", { method: "POST", headers: origin ? { origin } : {} });
+
+/** Stand in for Google's token service. */
+function tokens(status = 200) {
+  process.env.GEMINI_API_KEY = "test-key";
+  const sent: { url: string; headers: Record<string, string>; body: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    sent.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) });
+    return status === 200 ? Response.json({ name: "auth_tokens/abc" }) : new Response("nope test-key", { status });
+  }) as typeof fetch;
+  return sent;
+}
+
+test("a tour token is single use, short lived and locked to the whole session", async () => {
+  const sent = tokens();
+  const before = Date.now();
+  const res = await tourToken(tourRequest("http://test"));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  const reply = await res.text();
+  assert.deepEqual(JSON.parse(reply), { token: "auth_tokens/abc", model: "gemini-4-live" });
+  assert.doesNotMatch(reply, /test-key/);
+
+  assert.equal(sent[0].url, "https://generativelanguage.googleapis.com/v1beta/auth_tokens");
+  assert.equal(sent[0].headers["x-goog-api-key"], "test-key");
+  const { uses, expireTime, bidiGenerateContentSetup: setup, fieldMask } = sent[0].body;
+  assert.equal(uses, 1);
+  const life = Date.parse(expireTime) - before;
+  assert.ok(life > 9.9 * 60_000 && life < 10.1 * 60_000);
+  // An empty field mask makes Google take the setup from the token alone.
+  assert.equal(fieldMask, undefined);
+  assert.equal(setup.model, "models/gemini-4-live");
+  assert.deepEqual(setup.generationConfig, { responseModalities: ["AUDIO"] }); // no thinking setting
+  assert.deepEqual(setup.outputAudioTranscription, {});
+  assert.deepEqual(setup.contextWindowCompression, { slidingWindow: {} });
+  assert.match(setup.systemInstruction.parts[0].text, /call save_item first/);
+  assert.match(setup.systemInstruction.parts[0].text, /Never record serial numbers/);
+  assert.match(setup.systemInstruction.parts[0].text, /Gas Safe/);
+  const [declared] = setup.tools[0].functionDeclarations;
+  assert.equal(declared.name, "save_item");
+  assert.equal(declared.behavior, "BLOCKING");
+});
+
+test("the tour model can be changed", async () => {
+  const sent = tokens();
+  process.env.GEMINI_LIVE_MODEL = "gemini-live-1";
+  try {
+    await tourToken(tourRequest("http://test"));
+  } finally {
+    delete process.env.GEMINI_LIVE_MODEL;
+  }
+  assert.equal(sent[0].body.bidiGenerateContentSetup.model, "models/gemini-live-1");
+});
+
+test("tour tokens are refused to other sites", async () => {
+  const sent = tokens();
+  for (const origin of ["https://elsewhere.example", "null", undefined]) {
+    assert.equal((await tourToken(tourRequest(origin))).status, 403);
+  }
+  assert.equal(sent.length, 0);
+});
+
+test("the tour explains a missing key, a busy quota and other failures, without leaking", async () => {
+  assert.equal((await tourToken(tourRequest("http://test"))).status, 503);
+  for (const [status, expected, message] of [[429, 429, /busy/], [400, 502, /try again/]] as const) {
+    tokens(status);
+    const res = await tourToken(tourRequest("http://test"));
+    assert.equal(res.status, expected);
+    const body = await res.text();
+    assert.match(body, message);
+    assert.doesNotMatch(body, /test-key/);
+  }
 });

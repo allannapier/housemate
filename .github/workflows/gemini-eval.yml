@@ -46,3 +46,43 @@ jobs:
           echo "--- server log"
           cat server.log
           exit $status
+
+  # One spoken "this is the boiler" to the live model, through the tour's own token route.
+  # Run by hand, it fails without the key instead of passing as skipped.
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+    steps:
+      - if: env.HAS_KEY != 'true'
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "::error::Add the GEMINI_API_KEY repository secret to run the live check."
+            exit 1
+          fi
+          echo "::notice::Skipped. Add the GEMINI_API_KEY repository secret to run the live check."
+      - if: env.HAS_KEY == 'true'
+        uses: actions/checkout@v4
+      - if: env.HAS_KEY == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install the speech generator
+        if: env.HAS_KEY == 'true'
+        run: sudo apt-get update && sudo apt-get install -y espeak-ng
+      - if: env.HAS_KEY == 'true'
+        run: npm ci && npm run build
+      - name: Say "this is the boiler"
+        if: env.HAS_KEY == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          npm start > server.log 2>&1 &
+          timeout 60 sh -c 'until curl -sf http://localhost:3000 > /dev/null; do sleep 1; done'
+          status=0
+          node --import tsx eval/live.mjs http://localhost:3000 || status=$?
+          echo "--- server log"
+          cat server.log
+          exit $status
