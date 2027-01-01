@@ -51,9 +51,10 @@ needs a sign-up. "See an example home" loads a fictional house
 and a 1280px copy to keep; the API validates image type and size (~6MB cap).
 The server stores nothing.
 
-Search grounding has its own limits: a paid key has a monthly free allowance
-for Gemini 3 models, and on the free tier the lookup falls back to
-`gemini-2.5-flash-lite`. Set a budget cap if billing is on, as the site is public.
+Web lookup needs billing on the key: paid keys get a monthly free allowance of
+searches on Gemini 3 models. The free fallback, `gemini-2.5-flash-lite`, only
+works for keys that have used Gemini 2.5 before.
+Set a budget cap if billing is on, as the site is public.
 
 ## Setup
 
