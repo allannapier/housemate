@@ -131,3 +131,26 @@ export function demoHouse(): HouseProfile {
     ],
   };
 }
+
+/** IDs of every seeded demo entry, so real entries can be kept when demo data is removed. */
+export const DEMO_ENTRY_IDS = new Set([
+  "app-boiler", "app-washer", "app-oven", "app-thermostat",
+  "util-stopcock", "util-fusebox", "util-gas", "util-electric", "util-water",
+  "item-batteries", "item-passports", "item-allen", "item-charger", "item-torches",
+  "item-firstaid", "item-sparekeys", "item-bulbs", "item-manuals", "item-wd40",
+  "rem-boiler", "rem-smoke", "rem-filter", "rem-gutter", "rem-warranty",
+  "issue-damp",
+]);
+
+/** A blank profile for a real house, with no fictional entries. */
+export function emptyHouse(): HouseProfile {
+  return {
+    name: "My house",
+    label: "built from your photos, saved in this browser",
+    appliances: [],
+    utilities: [],
+    items: [],
+    reminders: [],
+    issues: [],
+  };
+}

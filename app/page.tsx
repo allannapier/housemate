@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { demoHouse } from "@/lib/demoHouse";
+import { demoHouse, emptyHouse, DEMO_ENTRY_IDS } from "@/lib/demoHouse";
 import {
   uid,
   type AnalyseResult,
@@ -93,6 +93,34 @@ interface PendingResult {
   items: { name: string; location: string; detail: string }[];
 }
 
+function allEntries(profile: HouseProfile) {
+  return [
+    ...profile.appliances,
+    ...profile.utilities,
+    ...profile.items,
+    ...profile.reminders,
+    ...profile.issues,
+  ];
+}
+
+function stripDemoEntries(profile: HouseProfile): HouseProfile {
+  const keep = <T extends { id: string }>(list: T[]) =>
+    list.filter((entry) => !DEMO_ENTRY_IDS.has(entry.id));
+  return {
+    ...profile,
+    name: profile.name === "Demo house" ? "My house" : profile.name,
+    label:
+      profile.name === "Demo house"
+        ? "built from your photos, saved in this browser"
+        : profile.label,
+    appliances: keep(profile.appliances),
+    utilities: keep(profile.utilities),
+    items: keep(profile.items),
+    reminders: keep(profile.reminders),
+    issues: keep(profile.issues),
+  };
+}
+
 export default function Home() {
   const [profile, setProfile] = useState<HouseProfile>(() => demoHouse());
   const [mode, setMode] = useState<"demo" | "gemini" | "unknown">("unknown");
@@ -130,7 +158,14 @@ export default function Home() {
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) setProfile(JSON.parse(saved) as HouseProfile);
+      if (saved) {
+        const parsed = JSON.parse(saved) as HouseProfile;
+        const entries = allEntries(parsed);
+        const hasDemo = entries.some((e) => DEMO_ENTRY_IDS.has(e.id));
+        const hasReal = entries.some((e) => !DEMO_ENTRY_IDS.has(e.id));
+        // Once someone adds real entries, the fictional demo entries go.
+        setProfile(hasDemo && hasReal ? stripDemoEntries(parsed) : parsed);
+      }
     } catch {
       /* keep demo house */
     }
@@ -228,9 +263,9 @@ export default function Home() {
     if (!pending) return;
     const r = pending.result;
     setProfile((p) => ({
-      ...p,
+      ...stripDemoEntries(p),
       appliances: [
-        ...p.appliances,
+        ...stripDemoEntries(p).appliances,
         ...pending.appliances.map((a, i) => ({
           id: uid(),
           name: r.appliances[i]?.name ?? a.name,
@@ -242,7 +277,7 @@ export default function Home() {
         })),
       ],
       utilities: [
-        ...p.utilities,
+        ...stripDemoEntries(p).utilities,
         ...pending.utilities.map((u, i) => ({
           id: uid(),
           kind: r.utilities[i]?.kind ?? "other",
@@ -252,7 +287,7 @@ export default function Home() {
         })),
       ],
       items: [
-        ...p.items,
+        ...stripDemoEntries(p).items,
         ...pending.items.map((i) => ({
           id: uid(),
           name: i.name,
@@ -262,10 +297,10 @@ export default function Home() {
         })),
       ],
       issues: [
-        ...p.issues,
+        ...stripDemoEntries(p).issues,
         ...r.issues.map((i) => ({ ...i, id: uid(), status: "open" as const })),
       ],
-      reminders: [...p.reminders, ...r.reminders.map((rem) => ({ ...rem, id: uid() }))],
+      reminders: [...stripDemoEntries(p).reminders, ...r.reminders.map((rem) => ({ ...rem, id: uid() }))],
     }));
     const counts = [
       pending.appliances.length && `${pending.appliances.length} appliance(s)`,
@@ -331,16 +366,45 @@ export default function Home() {
     }
   }
 
-  function resetDemo() {
+  const hasDemoEntries = allEntries(profile).some((e) => DEMO_ENTRY_IDS.has(e.id));
+  const hasRealEntries = allEntries(profile).some((e) => !DEMO_ENTRY_IDS.has(e.id));
+
+  function removeDemoEntries() {
+    setProfile((p) => stripDemoEntries(p));
+    setAddedNote("Demo entries removed — only your real entries remain.");
+  }
+
+  function startMyHouse() {
+    if (
+      hasRealEntries &&
+      !window.confirm("Start again with an empty house? Your real entries will be removed.")
+    ) {
+      return;
+    }
+    setProfile(emptyHouse());
+    setChat([]);
+    setTriageResult(null);
+    setAddedNote("Empty house ready — add a photo to teach Housemate your home.");
+  }
+
+  function loadDemo() {
+    if (
+      hasRealEntries &&
+      !window.confirm("Load the fictional demo house? Your real entries will be replaced.")
+    ) {
+      return;
+    }
     setProfile(demoHouse());
     setChat([]);
     setTriageResult(null);
     setAddedNote(null);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* ignore */
-    }
+  }
+
+  function removeEntry(kind: keyof HouseProfile, id: string) {
+    setProfile((p) => ({
+      ...p,
+      [kind]: (p[kind] as { id: string }[]).filter((entry) => entry.id !== id),
+    }));
   }
 
   const emergencyUtilities = profile.utilities.filter((u) =>
@@ -383,8 +447,22 @@ export default function Home() {
           </p>
           <div className="hero-ctas">
             <a className="btn" href="#photos">Teach it your house</a>
-            <a className="btn secondary" href="#ask">Ask the demo house</a>
-            <button className="btn secondary" onClick={resetDemo}>Reset demo house</button>
+            <a className="btn secondary" href="#ask">Ask Housemate</a>
+            {hasDemoEntries && hasRealEntries && (
+              <button className="btn secondary" onClick={removeDemoEntries}>
+                Remove demo entries
+              </button>
+            )}
+            {hasDemoEntries && !hasRealEntries && (
+              <button className="btn secondary" onClick={startMyHouse}>
+                Start my house
+              </button>
+            )}
+            {!hasDemoEntries && (
+              <button className="btn secondary" onClick={loadDemo}>
+                Load demo house
+              </button>
+            )}
           </div>
           <p className="meta" style={{ color: "var(--muted)" }}>
             Showing <strong>{profile.name}</strong> — {profile.label}. No sign-up needed;
@@ -405,6 +483,14 @@ export default function Home() {
             Every house should come with one. Housemate writes yours from photos —
             models, quirks, reset steps and service dates included.
           </p>
+          {profile.appliances.length === 0 && (
+            <div className="card">
+              <p className="meta">
+                No appliances yet. Photograph your boiler or an appliance label below
+                and Housemate will start your manual.
+              </p>
+            </div>
+          )}
           <div className="grid cols-2">
             {profile.appliances.map((a) => (
               <article className="card" key={a.id}>
@@ -417,6 +503,9 @@ export default function Home() {
                 {a.nextService && (
                   <p className="meta">Next service: <strong>{formatDate(a.nextService)}</strong></p>
                 )}
+                <button className="btn secondary small" onClick={() => removeEntry("appliances", a.id)}>
+                  Remove
+                </button>
               </article>
             ))}
           </div>
@@ -429,6 +518,9 @@ export default function Home() {
           <div className="grid cols-2">
             <div className="card">
               <h3>Reminders</h3>
+              {sortedReminders.length === 0 && (
+                <p className="meta">No reminders yet — they appear as Housemate learns your appliances.</p>
+              )}
               {sortedReminders.map((r) => {
                 const badge = dueBadge(r.due);
                 return (
@@ -438,6 +530,9 @@ export default function Home() {
                       <strong>{r.title}</strong>{" "}
                       {badge && <span className={`badge ${badge.cls}`}>{badge.text}</span>}
                       {r.detail && <div className="meta">{r.detail}</div>}
+                      <button className="btn secondary small" onClick={() => removeEntry("reminders", r.id)}>
+                        Remove
+                      </button>
                     </div>
                   </div>
                 );
@@ -451,6 +546,9 @@ export default function Home() {
                   {issue.likelyCause && <p>{issue.likelyCause}</p>}
                   {issue.steps && <ul>{issue.steps.map((s, i) => <li key={i}>{s}</li>)}</ul>}
                   {issue.costBand && <p className="meta">Cost guide: {issue.costBand}</p>}
+                  <button className="btn secondary small" onClick={() => removeEntry("issues", issue.id)}>
+                    Remove
+                  </button>
                 </article>
               ))}
               {profile.issues.length === 0 && (
@@ -744,7 +842,7 @@ export default function Home() {
                   style={{ marginTop: 14 }}
                   onClick={() => {
                     setProfile((p) => ({
-                      ...p,
+                      ...stripDemoEntries(p),
                       issues: [
                         {
                           id: uid(),
@@ -758,7 +856,7 @@ export default function Home() {
                           safety: triageResult.safety,
                           status: triageResult.urgency === "monitor" ? "watching" : "open",
                         },
-                        ...p.issues,
+                        ...stripDemoEntries(p).issues,
                       ],
                     }));
                     setTriageResult(null);
@@ -793,6 +891,9 @@ export default function Home() {
                 <h3>{item.name}</h3>
                 <p className="meta">{item.location}{item.detail ? ` — ${item.detail}` : ""}</p>
                 {item.lastSeen && <p className="meta">Last seen {formatDate(item.lastSeen)}</p>}
+                <button className="btn secondary small" onClick={() => removeEntry("items", item.id)}>
+                  Remove
+                </button>
               </article>
             ))}
           </div>
@@ -811,12 +912,23 @@ export default function Home() {
               The three things you need at 2am with water coming through the ceiling.
               Keep this page bookmarked — and teach Housemate yours with a photo.
             </p>
+            {profile.utilities.length === 0 && (
+              <div className="card">
+                <p className="meta">
+                  No emergency locations yet. Photograph your stopcock and fuse box
+                  below so they are here when you need them at 2am.
+                </p>
+              </div>
+            )}
             <div className="grid cols-3">
               {emergencyUtilities.map((u) => (
                 <article className="card" key={u.id}>
                   <h3>{u.label}</h3>
                   <p className="big-loc">{u.location}</p>
                   {u.notes && <p className="meta">{u.notes}</p>}
+                  <button className="btn secondary small" onClick={() => removeEntry("utilities", u.id)}>
+                    Remove
+                  </button>
                 </article>
               ))}
               {profile.utilities
@@ -826,6 +938,9 @@ export default function Home() {
                     <h3>{u.label}</h3>
                     <p className="big-loc">{u.location}</p>
                     {u.notes && <p className="meta">{u.notes}</p>}
+                    <button className="btn secondary small" onClick={() => removeEntry("utilities", u.id)}>
+                      Remove
+                    </button>
                   </article>
                 ))}
             </div>
