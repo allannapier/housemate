@@ -79,12 +79,14 @@ npm start
 
 ## Deployment notes
 
-- **Vercel** (simplest): import the repo, set `GEMINI_API_KEY` (and optionally
-  `GEMINI_MODEL`) in Project Settings → Environment Variables, deploy. Route
-  handlers run as serverless functions; no other config needed.
-- **Cloudflare**: use the Next.js adapter (`@cloudflare/next-on-pages`) or deploy
-  the standalone Node build behind a tunnel/host of choice; set the same env vars
-  as secrets. Note the ~6MB image payload — check platform request-size limits.
+- **Cloudflare Workers** (chosen): the app uses the OpenNext Cloudflare adapter.
+  `wrangler.jsonc` names the Worker `housemate`; `GEMINI_MODEL` is set there as a
+  plain variable. Connect this GitHub repo in Cloudflare Workers Builds with
+  build command `npm run build` and deploy command
+  `npx opennextjs-cloudflare build && npx opennextjs-cloudflare deploy`, or run
+  `npm run deploy` locally after `npx wrangler login`. Set `GEMINI_API_KEY` as a
+  Worker secret (dashboard Settings → Variables and Secrets, or
+  `npx wrangler secret put GEMINI_API_KEY`) — never commit it.
 - Either way the deployed URL must be public with no paywall or sign-up for
   judges, and the Gemini key must be set in production or the app falls back to
   demo mode (which would fail Gemini runtime verification).
