@@ -2,7 +2,13 @@ import GeminiNote from "./GeminiNote";
 import Icon from "./Icon";
 import Logo from "./Logo";
 
-export default function FirstVisit({ onAdd, onExample }: { onAdd: () => void; onExample: () => void }) {
+interface Props {
+  onAdd: () => void;
+  onTour: () => void;
+  onExample: () => void;
+}
+
+export default function FirstVisit({ onAdd, onTour, onExample }: Props) {
   return (
     <div className="screen">
       <header className="bar">
@@ -26,6 +32,10 @@ export default function FirstVisit({ onAdd, onExample }: { onAdd: () => void; on
         <button className="btn" onClick={onAdd}>
           <Icon name="camera" />
           Add a photo
+        </button>
+        <button className="btn sec" onClick={onTour}>
+          <Icon name="video" />
+          Tour my home
         </button>
         <button className="textbtn" onClick={onExample}>See an example home</button>
       </footer>

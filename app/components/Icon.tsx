@@ -6,6 +6,12 @@ const PATHS = {
       <circle cx="12" cy="13" r="3.5" />
     </>
   ),
+  video: (
+    <>
+      <rect x="3" y="6" width="12" height="12" rx="2" />
+      <path d="m15 10 6-3v10l-6-3" />
+    </>
+  ),
   close: <path d="M6 6l12 12M18 6 6 18" />,
   check: <path d="m5 12 5 5 9-10" />,
   plus: <path d="M12 5v14M5 12h14" />,

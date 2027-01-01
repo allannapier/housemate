@@ -1,9 +1,11 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { exampleHome } from "@/lib/exampleHome";
-import { DEFAULT_ROOMS, emptyHome, markDone, roomFrom, today, upgradeV1 } from "@/lib/home";
+import { addRecords, DEFAULT_ROOMS, emptyHome, markDone, roomFrom, today, tourRecords, upgradeV1 } from "@/lib/home";
 import { mergeCloseup, needsCloseup } from "@/lib/analysis";
+import type { Capture } from "@/lib/live"; // types only: the tour's code loads on tap
 import { closerLook, deletePhoto, readPhoto, savePhoto, type Photo } from "@/lib/photos";
 import { uid, type AnalyseResult, type AskResult, type CloseupResult, type Home, type HouseRecord } from "@/lib/types";
 import AddPhoto from "./components/AddPhoto";
@@ -14,10 +16,17 @@ import HomeScreen, { type Asked } from "./components/HomeScreen";
 import Reminders from "./components/Reminders";
 import { usePhotoUrl } from "./components/Photo";
 
+// Loaded only when someone taps "Tour my home".
+const Tour = dynamic(() => import("./components/Tour"), { ssr: false });
+
 const STORAGE_KEY = "housemate-home-v2";
 const OLD_STORAGE_KEY = "housemate-profile-v1";
 
-type View = { name: "home" | "add" | "check" | "reminders" } | { name: "device"; id: string };
+type View =
+  | { name: "home" | "add" | "check" | "reminders" }
+  /** `live` marks the entry added by Start, which is removed when the tour ends. */
+  | { name: "tour"; live?: boolean }
+  | { name: "device"; id: string };
 
 function storedHome(): Home {
   try {
@@ -59,6 +68,21 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const readId = useRef(0);
 
+  // The tour. What it captured stays here until it is saved or discarded.
+  const [captured, setCaptured] = useState<Capture[]>([]);
+  const unsaved = useRef<Capture[]>([]); // the same list, for the back button's listener
+  const savingTour = useRef(false);
+  function keepCaptured(things: Capture[]) {
+    unsaved.current = things;
+    setCaptured(things);
+  }
+  /** True if nothing is waiting to be saved, or the user agrees to lose it. */
+  function discardTour() {
+    if (unsaved.current.length && !window.confirm("Discard this tour?")) return false;
+    keepCaptured([]);
+    return true;
+  }
+
   // Find and ask
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
@@ -73,7 +97,13 @@ export default function App() {
     // Keep the phone's back button working between screens.
     const onPop = (e: PopStateEvent) => {
       depth.current = e.state?.depth ?? 0;
-      setView(e.state?.view ?? { name: "home" });
+      const next: View = e.state?.view ?? { name: "home" };
+      // Back from an unsaved tour asks first. Saying no goes forward again, adding nothing.
+      if (next.name !== "tour" && !discardTour()) {
+        window.history.forward();
+        return;
+      }
+      setView(next);
       setError(null);
       readId.current++;
       setReading(false);
@@ -107,6 +137,46 @@ export default function App() {
     if (depth.current > 0) window.history.go(-depth.current);
     else setView({ name: "home" });
   };
+
+  const startTour = () => go({ name: "tour" });
+
+  function closeTour() {
+    if (discardTour()) goHome();
+  }
+
+  async function saveTour() {
+    if (!unsaved.current.length || savingTour.current) return; // a double tap saves once
+    savingTour.current = true;
+    setSaving(true);
+    setError(null);
+    const things = unsaved.current;
+    const records = tourRecords(things);
+    const stored: string[] = [];
+    const dropPhotos = () => stored.forEach((id) => deletePhoto(id).catch(() => {}));
+    try {
+      for (const [i, { still }] of things.entries()) {
+        if (!still) continue;
+        const id = uid();
+        await savePhoto(id, still);
+        stored.push(id);
+        records[i].photoId = id;
+      }
+      // Discarded with the back button while the photos were being stored.
+      if (!unsaved.current.length) return dropPhotos();
+      setHome((h) => h && addRecords(h, records));
+      keepCaptured([]);
+      setQuery("");
+      setFilter("All");
+      setView({ name: "home" });
+      goHome();
+    } catch {
+      dropPhotos();
+      setError("Couldn’t save the photos on this device. Free some space and try again.");
+    } finally {
+      savingTour.current = false;
+      setSaving(false);
+    }
+  }
 
   function pickPhoto() {
     const input = fileRef.current;
@@ -201,7 +271,9 @@ export default function App() {
     };
 
     if (!draft.isNew) {
-      record.room = roomFrom(record.location) || record.room;
+      // Only a new location can move the card: its room may not be the one the words suggest.
+      const before = home.records.find((r) => r.id === record.id);
+      if (record.location !== before?.location) record.room = roomFrom(record.location) || record.room;
       setHome({ ...home, records: home.records.map((r) => (r.id === record.id ? record : r)) });
       setDraft(null);
       back();
@@ -240,15 +312,7 @@ export default function App() {
       id: uid(),
       recordId: r.category === "safety" ? undefined : record.id,
     }));
-    // A new house-wide reminder (smoke alarms, say) replaces the old one of the same name.
-    const titles = new Set(reminders.filter((r) => !r.recordId).map((r) => r.title.toLowerCase()));
-    // The example home makes way for the first real photo.
-    const base = home.example ? emptyHome() : home;
-    setHome({
-      example: false,
-      records: [record, ...others, ...base.records],
-      reminders: [...base.reminders.filter((r) => r.recordId || !titles.has(r.title.toLowerCase())), ...reminders],
-    });
+    setHome(addRecords(home, [record, ...others], reminders));
     setDraft(null);
     setPhoto(null);
     setQuery("");
@@ -329,6 +393,19 @@ export default function App() {
         />
       );
     }
+    if (view.name === "tour") {
+      return (
+        <Tour
+          things={captured}
+          saving={saving}
+          error={error}
+          onThings={keepCaptured}
+          onStart={() => go({ name: "tour", live: true })}
+          onSave={saveTour}
+          onClose={closeTour}
+        />
+      );
+    }
     if (view.name === "reminders") {
       return (
         <Reminders
@@ -371,7 +448,7 @@ export default function App() {
       }
     }
     if (!home.records.length && !home.reminders.length) {
-      return <FirstVisit onAdd={pickPhoto} onExample={() => setHome(exampleHome())} />;
+      return <FirstVisit onAdd={pickPhoto} onTour={startTour} onExample={() => setHome(exampleHome())} />;
     }
     return (
       <HomeScreen
@@ -384,6 +461,7 @@ export default function App() {
         onAsk={ask}
         onOpen={(id) => go({ name: "device", id })}
         onAdd={pickPhoto}
+        onTour={startTour}
         onMarkDone={onMarkDone}
         onReminders={() => go({ name: "reminders" })}
         onLeaveExample={() => {

@@ -72,6 +72,35 @@ export async function geminiSearch(parts: GeminiPart[]) {
   return { text, grounding: candidate?.groundingMetadata };
 }
 
+export function geminiLiveModel(): string {
+  return process.env.GEMINI_LIVE_MODEL?.trim() || "gemini-4-live";
+}
+
+/**
+ * A token the browser can use in place of the key, for one live session with exactly
+ * this setup. It must connect within a minute, and stops working after 10.
+ */
+export async function geminiLiveToken(setup: object): Promise<string> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("GEMINI_API_KEY is not set");
+
+  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({
+      uses: 1,
+      expireTime: new Date(Date.now() + 10 * 60_000).toISOString(),
+      bidiGenerateContentSetup: setup,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw await failure(res);
+
+  const { name } = (await res.json()) as { name?: string };
+  if (!name) throw new Error("Gemini returned no token");
+  return name;
+}
+
 /**
  * Call Gemini generateContent with structured output and parse the reply.
  * If the model rejects the schema, asks again with the schema in the prompt.

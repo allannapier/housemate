@@ -1,3 +1,4 @@
+import type { Capture } from "./live";
 import { uid, type Home, type HouseRecord, type Reminder, type UtilityKind } from "./types";
 
 export const DEFAULT_ROOMS = ["Kitchen", "Study", "Hall", "Bathroom"];
@@ -20,7 +21,40 @@ export function roomFrom(text: string): string {
   return KNOWN_ROOMS.find(([re]) => re.test(text))?.[1] ?? "";
 }
 
+export const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 export const emptyHome = (): Home => ({ example: false, records: [], reminders: [] });
+
+/** Put new cards in the home. The example home makes way for them; a real one is kept. */
+export function addRecords(home: Home, records: HouseRecord[], reminders: Reminder[] = []): Home {
+  if (!records.length) return home;
+  // A new house-wide reminder (smoke alarms, say) replaces the old one of the same name.
+  const titles = new Set(reminders.filter((r) => !r.recordId).map((r) => r.title.toLowerCase()));
+  const base = home.example ? emptyHome() : home;
+  return {
+    example: false,
+    records: [...records, ...base.records],
+    reminders: [...base.reminders.filter((r) => r.recordId || !titles.has(r.title.toLowerCase())), ...reminders],
+  };
+}
+
+/** The things checked at the end of a tour, as ordinary cards. Their stills are saved separately. */
+export function tourRecords(things: Capture[]): HouseRecord[] {
+  return things.map((thing) => {
+    const room = capitalise(thing.room.trim());
+    return {
+      id: uid(),
+      kind: thing.kind,
+      name: thing.name.trim(),
+      room,
+      // Emergency cards show the location, so it should not be blank.
+      location: thing.location || room,
+      notes: thing.note || undefined,
+      items: [],
+      photographed: today(),
+    };
+  });
+}
 
 export const today = () => new Date().toISOString().slice(0, 10);
 
