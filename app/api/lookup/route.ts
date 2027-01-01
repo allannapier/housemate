@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { geminiConfigured, geminiFailure, geminiSearch } from "@/lib/gemini";
+import { GeminiError, geminiConfigured, geminiFailure, geminiSearch } from "@/lib/gemini";
 import { parseLookup } from "@/lib/analysis";
 import { lookupPrompt } from "@/lib/prompts";
 import { redact } from "@/lib/redact";
@@ -47,6 +47,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(parseLookup(found.text, found.grounding));
   } catch (err) {
     console.error("lookup failed", err);
+    // Quota and "not on this plan" look alike from here.
+    if (err instanceof GeminiError && (err.status === 429 || err.status === 403)) {
+      return NextResponse.json({ error: "Web search is over its limit, or not included on this Gemini key." }, { status: 429 });
+    }
     const { error, status } = geminiFailure(err, "Couldn’t search just now. Please try again.");
     return NextResponse.json({ error }, { status });
   }
