@@ -1,0 +1,48 @@
+# Runs the synthetic test photos through real Gemini, one model at a time.
+# Needs the GEMINI_API_KEY repository secret; without it the job only says so.
+name: Gemini eval
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["lib/**", "app/api/**", "eval/**", ".github/workflows/gemini-eval.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        model: [gemini-3.5-flash-lite, gemini-3.5-flash]
+    env:
+      HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+    steps:
+      - if: env.HAS_KEY != 'true'
+        run: echo "::notice::Skipped. Add the GEMINI_API_KEY repository secret to run the eval."
+      - if: env.HAS_KEY == 'true'
+        uses: actions/checkout@v4
+      - if: env.HAS_KEY == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: env.HAS_KEY == 'true'
+        run: npm ci && npm run build
+      - name: Score the test photos
+        if: env.HAS_KEY == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ matrix.model }}
+        run: |
+          npm start > server.log 2>&1 &
+          timeout 60 sh -c 'until curl -sf http://localhost:3000 > /dev/null; do sleep 1; done'
+          status=0
+          node eval/run.mjs http://localhost:3000 || status=$?
+          echo "--- server log"
+          cat server.log
+          exit $status
