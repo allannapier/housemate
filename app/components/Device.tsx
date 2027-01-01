@@ -1,0 +1,88 @@
+import { daysUntil, dueText, shortDate } from "@/lib/home";
+import type { HouseRecord, Reminder } from "@/lib/types";
+import Icon from "./Icon";
+import { RecordImage } from "./Photo";
+import { Steps } from "./Rows";
+
+interface Props {
+  record: HouseRecord;
+  reminders: Reminder[];
+  onBack: () => void;
+  onEdit: () => void;
+  onAsk: () => void;
+  onMarkDone: (reminderId: string) => void;
+}
+
+export default function Device({ record, reminders, onBack, onEdit, onAsk, onMarkDone }: Props) {
+  const model = [record.brand, record.model].filter(Boolean).join(" ");
+  const noun =
+    record.kind !== "appliance"
+      ? ""
+      : /boiler/i.test(record.name) ? " boiler" : ` ${record.name.split(/\s+/).pop()!.toLowerCase()}`;
+
+  return (
+    <div className="screen">
+      <header className="bar tight">
+        <button className="iconbtn" aria-label="Back" onClick={onBack}>
+          <Icon name="back" />
+        </button>
+        <span style={{ flex: 1 }} />
+        <button className="textbtn" onClick={onEdit}>Edit</button>
+      </header>
+      <main>
+        <div className="photo medium">
+          <RecordImage record={record} />
+        </div>
+        <div>
+          <h1>{record.name}</h1>
+          {model && <p className="muted">{model}</p>}
+          <p className="where">
+            <Icon name="pin" />
+            <span>{record.location || "Location to confirm"}</span>
+          </p>
+        </div>
+        {reminders.map((r) => (
+          <div className="due info" key={r.id}>
+            <Icon name="bell" />
+            <div>
+              <b>{r.category === "service" ? `Service ${shortDate(r.due)}` : r.title}</b>
+              <span>{daysUntil(r.due) > 0 ? dueText(r.due).replace("Due in", "In") : dueText(r.due)}</span>
+            </div>
+            <button className="chip" onClick={() => onMarkDone(r.id)}>Mark done</button>
+          </div>
+        ))}
+        {record.issues?.map((issue) => (
+          <div className="warn" key={issue.title}>
+            <Icon name="warning" />
+            <p>{issue.title}. {issue.advice}</p>
+          </div>
+        ))}
+        {!!record.steps?.length && (
+          <div>
+            <h2>If it stops working</h2>
+            <Steps steps={record.steps} />
+          </div>
+        )}
+        {record.notes && <p className="muted">{record.notes}</p>}
+        {!!record.items.length && (
+          <div>
+            <h2>{record.items.length} {record.items.length === 1 ? "thing" : "things"} here</h2>
+            <ul className="list">
+              {record.items.map((item) => (
+                <li className="row step" key={item.id}>
+                  <span>{item.name}{item.detail && <span className="muted small"> · {item.detail}</span>}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </main>
+      <footer className="dock">
+        <button className="btn sec" onClick={onAsk}>
+          <Icon name="chat" />
+          Ask about this{noun}
+        </button>
+      </footer>
+    </div>
+  );
+}

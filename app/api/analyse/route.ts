@@ -1,21 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { geminiConfigured, geminiJson, SAFETY_RULES } from "@/lib/gemini";
 import { demoAnalyse } from "@/lib/demoResponses";
-import type { AnalyseResult } from "@/lib/types";
+import { parseAnalysis } from "@/lib/analysis";
 
-const PHOTO_TYPES = ["room", "appliance", "utility", "drawer", "problem"];
 const MAX_BASE64_CHARS = 8_000_000; // ~6MB image
 
 export async function POST(req: NextRequest) {
-  let body: { imageBase64?: string; mimeType?: string; photoType?: string; note?: string };
+  let body: { imageBase64?: string; mimeType?: string; room?: string; note?: string };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const photoType = PHOTO_TYPES.includes(body.photoType ?? "") ? body.photoType! : "room";
-  const note = typeof body.note === "string" ? body.note.slice(0, 500) : "";
+  const room = typeof body.room === "string" ? body.room.trim().slice(0, 60) : "";
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
 
   if (!body.imageBase64 || typeof body.imageBase64 !== "string") {
     return NextResponse.json({ error: "No image provided" }, { status: 400 });
@@ -29,53 +28,49 @@ export async function POST(req: NextRequest) {
   }
 
   if (!geminiConfigured()) {
-    return NextResponse.json(demoAnalyse(photoType));
+    return NextResponse.json(demoAnalyse(room));
   }
 
   const prompt = `You are Housemate, a home agent that learns a house from photos.
-Analyse this photo. The user says it is a "${photoType}" photo.${note ? ` User note: "${note}".` : ""}
+Analyse this photo.${room ? ` It was taken in: "${room}".` : ""}${note ? ` The user's note: "${note}".` : ""}
+Today is ${new Date().toISOString().slice(0, 10)}.
 
-Extract everything useful for a house profile. Return ONLY JSON in exactly this shape:
+Decide what the photo is mainly of and return ONLY JSON in exactly this shape:
 {
-  "summary": "one or two sentences on what the photo shows",
-  "appliances": [{"name":"","brand":"","model":"","location":"","notes":"","howTo":["step"]}],
-  "utilities": [{"kind":"stopcock|fusebox|gasmeter|electricmeter|watermeter|boiler|other","label":"","location":"","notes":""}],
-  "items": [{"name":"","location":"","detail":""}],
-  "issues": [{"title":"","location":"","urgency":"monitor|diy|professional|urgent","likelyCause":"","steps":[""],"tools":[""],"costBand":"","safety":""}],
-  "reminders": [{"title":"","due":"YYYY-MM-DD","detail":"","category":"service|safety|filter|warranty|other"}],
-  "confidenceNotes": "anything you are unsure about"
+  "kind": "place|appliance|utility",
+  "name": "short title, e.g. Documents drawer, Combi boiler, Fuse box",
+  "location": "where it is, e.g. Study, desk, second drawer",
+  "brand": "",
+  "model": "",
+  "utilityKind": "stopcock|fusebox|gasmeter|electricmeter|watermeter|boiler|other",
+  "notes": "one short sentence worth remembering, or empty",
+  "steps": ["what to do if it stops working, max 4 short steps"],
+  "items": [{"name":"","detail":"","box_2d":[ymin,xmin,ymax,xmax]}],
+  "others": [{"kind":"appliance|utility","name":"","location":"","utilityKind":""}],
+  "issues": [{"title":"","urgency":"monitor|diy|professional|urgent","advice":"one short sentence"}],
+  "reminders": [{"title":"","due":"YYYY-MM-DD","category":"service|safety|filter|warranty|other"}]
 }
 
 Guidance:
-- Appliances: read brand/model from labels or panels if visible; never invent a model number.
-- Utilities: stopcock, fuse box/consumer unit, meters — location wording should help someone find it in an emergency.
-- Items: for drawers/shelves/cupboards, list the individually useful things (batteries, keys, chargers, tools), not every piece of clutter.
-- Issues: only if the photo shows a problem (damp, crack, leak, damage).
-- Reminders: only sensible ones (service, filter, batteries) with a due date within the next year.
-- Empty arrays are fine. Locations: use the user's note or obvious room cues; otherwise say "location to confirm".
+- kind: "appliance" for a boiler or other machine, "utility" for a stopcock, fuse box or meter, otherwise "place" (drawer, shelf, cupboard, room).
+- brand and model: only if readable; never invent them.
+- steps: only for an appliance or utility.
+- items: for a place, the individually useful things, not clutter. Put a count in the name if more than one, e.g. "Passports (2)". box_2d is the item's position in the photo, scaled 0-1000.
+- others: other appliances or emergency locations clearly visible besides the main subject.
+- issues: only if the photo shows a problem (damp, mould, crack, leak, damage).
+- reminders: only sensible ones (service, batteries, filter) due within the next year.
+- Build "location" from the room and note; never guess details you cannot see. Empty arrays are fine.
 
 ${SAFETY_RULES}`;
 
   try {
-    const result = await geminiJson<Omit<AnalyseResult, "demo">>([
+    const result = await geminiJson<unknown>([
       { text: prompt },
       { inline_data: { mime_type: mimeType, data: body.imageBase64 } },
     ]);
-    return NextResponse.json({
-      demo: false,
-      summary: result.summary ?? "Photo analysed.",
-      appliances: result.appliances ?? [],
-      utilities: result.utilities ?? [],
-      items: result.items ?? [],
-      issues: result.issues ?? [],
-      reminders: result.reminders ?? [],
-      confidenceNotes: result.confidenceNotes,
-    } satisfies AnalyseResult);
+    return NextResponse.json(parseAnalysis(result, room));
   } catch (err) {
     console.error("analyse failed", err);
-    return NextResponse.json(
-      { error: "Photo analysis failed. Please try again with a clearer photo." },
-      { status: 502 }
-    );
+    return NextResponse.json({ error: "Couldn’t read that photo. Try a clearer one." }, { status: 502 });
   }
 }

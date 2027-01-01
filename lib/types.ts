@@ -1,92 +1,97 @@
 export type Urgency = "monitor" | "diy" | "professional" | "urgent";
 
-export interface Appliance {
+export type UtilityKind =
+  | "stopcock"
+  | "fusebox"
+  | "gasmeter"
+  | "electricmeter"
+  | "watermeter"
+  | "boiler"
+  | "other";
+
+/** A card in the house: somewhere things live, an appliance, or an emergency location. */
+export type RecordKind = "place" | "appliance" | "utility";
+
+/** Where an item sits in its photo, as fractions (0–1) of the image. */
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Item {
   id: string;
   name: string;
+  detail?: string;
+  box?: Box;
+}
+
+export interface Issue {
+  title: string;
+  urgency: Urgency;
+  advice?: string;
+}
+
+export interface HouseRecord {
+  id: string;
+  kind: RecordKind;
+  name: string;
+  room: string;
+  location: string;
   brand?: string;
   model?: string;
-  location: string;
+  utilityKind?: UtilityKind;
   notes?: string;
-  howTo?: string[];
-  nextService?: string;
+  steps?: string[];
+  items: Item[];
+  issues?: Issue[];
+  photoId?: string; // stored in IndexedDB
+  photoUrl?: string; // bundled artwork for the example home
+  photographed?: string; // ISO date
 }
 
-export interface Utility {
-  id: string;
-  kind: "stopcock" | "fusebox" | "gasmeter" | "electricmeter" | "watermeter" | "boiler" | "other";
-  label: string;
-  location: string;
-  notes?: string;
-}
-
-export interface InventoryItem {
-  id: string;
-  name: string;
-  location: string;
-  detail?: string;
-  lastSeen?: string;
-}
+export type ReminderCategory = "service" | "safety" | "filter" | "warranty" | "other";
 
 export interface Reminder {
   id: string;
   title: string;
   due: string; // ISO date
-  detail?: string;
-  category: "service" | "safety" | "filter" | "warranty" | "other";
+  category: ReminderCategory;
+  recordId?: string;
 }
 
-export interface Issue {
-  id: string;
-  title: string;
-  location: string;
-  urgency: Urgency;
-  likelyCause?: string;
-  steps?: string[];
-  tools?: string[];
-  costBand?: string;
-  safety?: string;
-  status: "open" | "watching" | "done";
-}
-
-export interface HouseProfile {
-  name: string;
-  label: string;
-  appliances: Appliance[];
-  utilities: Utility[];
-  items: InventoryItem[];
+export interface Home {
+  example: boolean;
+  records: HouseRecord[];
   reminders: Reminder[];
-  issues: Issue[];
 }
 
 export interface AnalyseResult {
   demo: boolean;
-  summary: string;
-  appliances: Omit<Appliance, "id">[];
-  utilities: Omit<Utility, "id">[];
-  items: Omit<InventoryItem, "id">[];
-  issues: Omit<Issue, "id" | "status">[];
-  reminders: Omit<Reminder, "id">[];
-  confidenceNotes?: string;
+  kind: RecordKind;
+  name: string;
+  location: string;
+  brand?: string;
+  model?: string;
+  utilityKind?: UtilityKind;
+  notes?: string;
+  steps: string[];
+  items: Omit<Item, "id">[];
+  /** Other appliances or emergency locations visible in the same photo. */
+  others: { kind: "appliance" | "utility"; name: string; location: string; utilityKind?: UtilityKind }[];
+  issues: Issue[];
+  reminders: { title: string; due: string; category: ReminderCategory }[];
 }
 
 export interface AskResult {
   demo: boolean;
+  title: string;
   answer: string;
   steps: string[];
   safety?: string;
-  groundedIn?: string[];
-}
-
-export interface TriageResult {
-  demo: boolean;
-  title: string;
-  urgency: Urgency;
-  likelyCause: string;
-  steps: string[];
-  tools: string[];
-  costBand: string;
-  safety: string;
-  callProfessionalIf: string;
+  /** Ids of the records the answer came from. */
+  sources: string[];
 }
 
 export const uid = () =>
