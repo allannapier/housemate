@@ -15,8 +15,8 @@ const PATTERNS = [
   /\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b/g,
 ];
 
-export function redact(text: string): string {
-  const cut = PATTERNS.reduce((out, pattern) => out.replace(pattern, ""), text);
+function scrub(text: string, patterns: RegExp[]): string {
+  const cut = patterns.reduce((out, pattern) => out.replace(pattern, ""), text);
   // Only tidy up after a removal, so readings like "-18°C" are left as written.
   if (cut === text) return text;
   return cut
@@ -24,7 +24,9 @@ export function redact(text: string): string {
     .replace(/^[\s,;:·-]+|[\s,;:·-]+$/g, "");
 }
 
+export const redact = (text: string) => scrub(text, PATTERNS);
+
 /** For things in a drawer, long numbers are document numbers, not something to remember. */
-export const redactItem = (text: string) => redact(text.replace(/\b[A-Z]{0,3}\d{8,}\b/g, ""));
+export const redactItem = (text: string) => scrub(text, [/\b[A-Z]{0,3}\d{8,}\b/g, ...PATTERNS]);
 
 export const sensitiveLabel = (label: string) => SENSITIVE_LABEL.test(label);
