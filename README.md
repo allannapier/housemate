@@ -70,17 +70,24 @@ document numbers, and long numbers and postcodes are stripped from what it saves
 That cleaning covers the text on your cards, not the sound and pictures already
 sent. The pictures you keep are stored only on your phone.
 
+### Password
+
+Set `SITE_PASSWORD` (a Worker secret in production) to put one shared password
+in front of every page and API route, so strangers can't use the Gemini key.
+The browser stays signed in for 30 days; changing the password signs everyone
+out. Without it the site is open. Guesses aren't limited, so use a long one.
+
 ### Cost and limits
 
 Turn on billing for the Gemini key and set a spend cap. Google's terms require
-the paid tier for apps offered to people in the UK or EEA, free-tier content is
-used to improve Google's products, and the site is public.
+the paid tier for apps offered to people in the UK or EEA, and free-tier content is
+used to improve Google's products.
 
 Tour tokens are limited with Cloudflare's rate limiter (`TOUR_LIMITER` in
 `wrangler.jsonc`), by visitor IP address. The count is kept per Cloudflare
 location and changing address gets round it, so the spend cap is the real
 protection. Off Cloudflare (`npm run dev`, `npm start`) there is no limit, and
-the app does not limit the other Gemini routes.
+the app does not rate limit the other Gemini routes.
 
 Search grounding has its own limits: a paid key has a monthly free allowance
 for Gemini 3 models, and on the free tier the lookup falls back to
@@ -101,6 +108,7 @@ GEMINI_API_KEY=            # from Google AI Studio; server-side only
 GEMINI_MODEL=gemini-3.5-flash-lite   # optional override
 GEMINI_SEARCH_MODEL=       # optional; model for web lookups
 GEMINI_LIVE_MODEL=gemini-4-live      # optional; model for the tour
+SITE_PASSWORD=             # optional; password for the whole site
 ```
 
 Without a key the app still runs, using sample responses.
@@ -150,8 +158,8 @@ secret is set. Each run uses Gemini quota.
   `npx opennextjs-cloudflare build && npx opennextjs-cloudflare upload`.
 - Cloudflare preview addresses (`*-housemate.*.workers.dev`) are sent with
   `X-Robots-Tag: noindex`.
-- Either way the deployed URL must be public with no paywall or sign-up for
-  judges, and the Gemini key must be set in production or the app falls back to
+- Either way judges must be able to get in: give them the password with the
+  submission (check the rules allow it) or remove it while judging. The Gemini key must be set in production or the app falls back to
   demo mode (which would fail Gemini runtime verification).
 
 ## Safety
@@ -163,7 +171,7 @@ is fictional.
 
 ## Hackathon submission checklist
 
-- [ ] Live, public app URL (no paywall/sign-up) with `GEMINI_API_KEY` set in production
+- [ ] Live app URL (password shared with judges, or removed) with `GEMINI_API_KEY` set in production
 - [ ] Public GitHub repository (this code) — confirm no `.env` files are committed
 - [ ] Project title + one-line pitch (≤150 chars), e.g. "Housemate — photograph your house; it remembers where everything is, how it works, and whether that damp patch is serious." *(count before submitting)*
 - [ ] Project description: problem, who it helps, how it works
