@@ -1,4 +1,4 @@
-import type { HouseRecord } from "@/lib/types";
+import type { Fact, HouseRecord, Issue, Urgency } from "@/lib/types";
 import Icon from "./Icon";
 import { RecordImage } from "./Photo";
 
@@ -32,5 +32,44 @@ export function Steps({ steps }: { steps: string[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+export const URGENCY: Record<Urgency, string> = {
+  urgent: "Urgent",
+  professional: "Needs a professional",
+  diy: "You can fix this",
+  monitor: "Keep an eye on it",
+};
+
+export function Issues({ issues }: { issues: Issue[] }) {
+  return issues.map((issue) => (
+    <div className="warn" key={issue.title}>
+      <Icon name="warning" />
+      <div>
+        <p>{issue.title} · {URGENCY[issue.urgency]}</p>
+        {issue.cause && <p className="plain">Likely cause: {issue.cause}</p>}
+        {issue.advice && <p className="plain">Next: {issue.advice}</p>}
+        {issue.cost && <p className="plain">Rough cost (estimate): {issue.cost}</p>}
+      </div>
+    </div>
+  ));
+}
+
+export function Facts({ title, facts }: { title: string; facts: Fact[] }) {
+  return (
+    <div>
+      <h2>{title}</h2>
+      <dl className="list">
+        {facts.map((f, i) => (
+          <div className="row step" key={i}>
+            <div className="fact">
+              <dt className="muted small">{f.label}</dt>
+              <dd>{f.value}</dd>
+            </div>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }

@@ -5,6 +5,7 @@ import { cardSubtitle, DEFAULT_ROOMS, dueText, nextReminder } from "@/lib/home";
 import { search } from "@/lib/search";
 import type { AskResult, Home, HouseRecord } from "@/lib/types";
 import { Answer, Find } from "./Find";
+import GeminiNote from "./GeminiNote";
 import Icon from "./Icon";
 import Logo from "./Logo";
 import { RecordImage } from "./Photo";
@@ -27,8 +28,12 @@ interface Props {
   onOpen: (id: string) => void;
   onAdd: () => void;
   onMarkDone: (reminderId: string) => void;
+  onReminders: () => void;
   onLeaveExample: () => void;
 }
+
+/** Offered in the example home so a live answer is one tap away. */
+const EXAMPLE_QUESTION = "What should I do if my boiler stops?";
 
 export default function HomeScreen(p: Props) {
   const { records, reminders } = p.home;
@@ -58,8 +63,17 @@ export default function HomeScreen(p: Props) {
     <div className="screen home">
       <header className="top">
         <Logo />
-        {p.home.example && (
-          <button className="textbtn leave" onClick={p.onLeaveExample}>Leave example</button>
+        {(p.home.example || !!reminders.length) && (
+          <div className="actions">
+            {!!reminders.length && (
+              <button className="iconbtn" aria-label="Reminders" onClick={p.onReminders}>
+                <Icon name="bell" />
+              </button>
+            )}
+            {p.home.example && (
+              <button className="textbtn" onClick={p.onLeaveExample}>Leave example</button>
+            )}
+          </div>
         )}
         <form className="search" role="search" onSubmit={submit}>
           <Icon name="search" />
@@ -90,6 +104,7 @@ export default function HomeScreen(p: Props) {
               error={p.asked.error}
               result={p.asked.result}
               records={records}
+              example={p.home.example}
               onOpen={p.onOpen}
               onRetry={() => p.onAsk(query)}
             />
@@ -99,6 +114,24 @@ export default function HomeScreen(p: Props) {
         </main>
       ) : (
         <main className="browse">
+          <div>
+            <h1>{p.home.example ? "Example home" : "Your home"}</h1>
+            <p className="muted small">
+              {p.home.example ? "A made-up house to try. Your first photo replaces it." : "Saved only on this phone."}
+            </p>
+          </div>
+          {p.home.example && (
+            <button
+              className="chip try"
+              onClick={() => {
+                p.onQuery(EXAMPLE_QUESTION);
+                p.onAsk(EXAMPLE_QUESTION);
+              }}
+            >
+              <Icon name="spark" size={18} />
+              Ask Gemini: what if my boiler stops?
+            </button>
+          )}
           <div className="tools">
             <div className="chipscroll">
               <nav className="chips" aria-label="Filter by room">
@@ -148,6 +181,7 @@ export default function HomeScreen(p: Props) {
               <Card key={record.id} record={record} onOpen={p.onOpen} />
             ))}
           </div>
+          <GeminiNote />
         </main>
       )}
 

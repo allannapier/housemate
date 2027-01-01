@@ -2,18 +2,20 @@ import { daysUntil, dueText, shortDate } from "@/lib/home";
 import type { HouseRecord, Reminder } from "@/lib/types";
 import Icon from "./Icon";
 import { RecordImage } from "./Photo";
-import { Steps } from "./Rows";
+import { Facts, Issues, Steps } from "./Rows";
 
 interface Props {
   record: HouseRecord;
   reminders: Reminder[];
+  /** Example cards are written by hand and can't be changed. */
+  example: boolean;
   onBack: () => void;
   onEdit: () => void;
   onAsk: () => void;
   onMarkDone: (reminderId: string) => void;
 }
 
-export default function Device({ record, reminders, onBack, onEdit, onAsk, onMarkDone }: Props) {
+export default function Device({ record, reminders, example, onBack, onEdit, onAsk, onMarkDone }: Props) {
   const model = [record.brand, record.model].filter(Boolean).join(" ");
   const noun =
     record.kind !== "appliance"
@@ -27,9 +29,10 @@ export default function Device({ record, reminders, onBack, onEdit, onAsk, onMar
           <Icon name="back" />
         </button>
         <span style={{ flex: 1 }} />
-        <button className="textbtn" onClick={onEdit}>Edit</button>
+        {!example && <button className="textbtn" onClick={onEdit}>Edit</button>}
       </header>
       <main>
+        {example && <p className="tip">Example card, not read from a photo. Add your own and Gemini reads it.</p>}
         <div className="photo medium">
           <RecordImage record={record} />
         </div>
@@ -51,18 +54,20 @@ export default function Device({ record, reminders, onBack, onEdit, onAsk, onMar
             <button className="chip" onClick={() => onMarkDone(r.id)}>Mark done</button>
           </div>
         ))}
-        {record.issues?.map((issue) => (
-          <div className="warn" key={issue.title}>
-            <Icon name="warning" />
-            <p>{issue.title}. {issue.advice}</p>
-          </div>
-        ))}
+        <Issues issues={record.issues ?? []} />
         {!!record.steps?.length && (
           <div>
-            <h2>If it stops working</h2>
+            <h2>{record.stepsGeneral || !record.model ? "General steps" : "If it stops working"}</h2>
             <Steps steps={record.steps} />
           </div>
         )}
+        {!!record.readings?.length && (
+          <Facts
+            title={record.photographed ? `Read on ${shortDate(record.photographed)}` : "Read from the photo"}
+            facts={record.readings}
+          />
+        )}
+        {!!record.details?.length && <Facts title="Details" facts={record.details} />}
         {record.notes && <p className="muted">{record.notes}</p>}
         {!!record.items.length && (
           <div>

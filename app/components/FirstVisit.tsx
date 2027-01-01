@@ -1,3 +1,4 @@
+import GeminiNote from "./GeminiNote";
 import Icon from "./Icon";
 import Logo from "./Logo";
 
@@ -18,6 +19,7 @@ export default function FirstVisit({ onAdd, onExample }: { onAdd: () => void; on
         <div className="centred">
           <h1>Snap it now.<br />Find it later.</h1>
           <p className="muted">A drawer, the boiler, the fuse box. Housemate reads the photo and remembers what’s there.</p>
+          <GeminiNote />
         </div>
       </main>
       <footer className="dock plain">

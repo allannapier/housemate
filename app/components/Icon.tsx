@@ -31,6 +31,7 @@ const PATHS = {
       <circle cx="12" cy="10" r="2.5" />
     </>
   ),
+  spark: <path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z" />,
   chat: <path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z" />,
 };
 
