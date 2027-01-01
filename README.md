@@ -11,13 +11,16 @@ Hackathon** (deadline 11 January 2027, 07:59 GMT).
 ## How it works
 
 1. **Add a photo** — pick the room, add a note if you like.
-2. **Check and save** — Gemini names what it found; fix anything and save.
+2. **Check and save** — Gemini reads the photo: make and model, gauge readings,
+   error codes, circuit labels, items and expiry dates. Anything it is unsure of
+   is marked; fix it and save.
 3. **Find it** — search for an item and see it ringed in its photo.
 4. **Ask** — questions are answered from your own home's details.
 
 Appliances keep their model, service date and what to do if they stop working. An
 **Emergency** filter shows the stopcock, fuse box and meters. Photos that show a
-problem (damp, a leak, a crack) get a warning with an urgency level.
+problem (damp, a leak, a crack) get a warning with a likely cause, urgency, next
+step and a rough cost estimate. Service and expiry dates become reminders.
 
 ## How Gemini is used at runtime
 
@@ -25,13 +28,17 @@ Gemini is called from two server-side route handlers:
 
 | Route | What it does |
 |---|---|
-| `POST /api/analyse` | Sends the photo, room and note to Gemini `generateContent` and gets back structured JSON: what the photo shows, the items and their positions in it, issues and reminders. |
-| `POST /api/ask` | Sends the question and the house details (no photos) to Gemini, which answers from them with steps, a safety warning and the records it used. |
+| `POST /api/analyse` | Sends the photo, room and note to Gemini `generateContent` with a response schema and a checklist per kind of photo. Gets back transcribed readings, details, items with positions, issues and maintenance. If a label needs a closer look, the browser crops it from the full-size photo and asks once more (`mode: "closeup"`). |
+| `POST /api/ask` | Sends the question and the house details (no photos) to Gemini, which answers from them with steps, urgency, when to call a professional, a cost estimate and the records it used. |
 
 - The API key is read from `GEMINI_API_KEY` **server-side only** and sent as the
   `x-goog-api-key` header. It is never exposed to the browser.
 - Model is configurable via `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
-- Gemini's reply is checked field by field before use (`lib/analysis.ts`).
+- Output is structured (`lib/schemas.ts`), and still checked field by field
+  before use (`lib/analysis.ts`). If a model rejects the schema, the request is
+  repeated with the schema in the prompt.
+- Serial, document and account numbers and postcodes are excluded by the prompt
+  and stripped again in code (`lib/redact.ts`).
 - Prompts include explicit safety rules: gas/fixed electrics/structural work =
   qualified professional; stopcock first for leaks; never invent a model number.
 - **Without a key** the same routes return sample responses, labelled as such on
@@ -39,8 +46,9 @@ Gemini is called from two server-side route handlers:
 
 House details live in browser `localStorage` and photos in IndexedDB, so nothing
 needs a sign-up. "See an example home" loads a fictional house
-(`lib/exampleHome.ts`). Photos are downscaled in the browser (max 1280px) before
-upload; the API validates image type and size (~6MB cap).
+(`lib/exampleHome.ts`). In the browser a photo becomes a 2048px copy for Gemini
+and a 1280px copy to keep; the API validates image type and size (~6MB cap).
+The server stores nothing.
 
 ## Setup
 
@@ -65,6 +73,23 @@ Without a key the app still runs, using sample responses.
 npm run build
 npm start
 ```
+
+## Tests
+
+```bash
+npm test          # parsing, redaction, reminders, routes (Gemini stubbed)
+npm run e2e       # browser tests on phone and desktop (API stubbed)
+```
+
+`eval/` holds synthetic test photos (no real house) and what should be read from
+them. To score a running server that has a key:
+
+```bash
+node eval/run.mjs http://localhost:3000
+```
+
+The **Gemini eval** GitHub Action does this for each model when the
+`GEMINI_API_KEY` repository secret is set. Each run uses Gemini quota.
 
 ## Deployment notes
 
