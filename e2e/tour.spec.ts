@@ -556,3 +556,29 @@ test("the tour is offered from a home too, and previews are not indexed", async 
   expect(await robots("housemate.someone.workers.dev")).toBeUndefined();
   expect(await robots()).toBeUndefined();
 });
+
+test("the first screen only gains the tour button, and nothing goes to Google before Start", async ({ page }) => {
+  const google = await fakeGemini(page);
+  const asked: string[] = [];
+  page.on("request", (req) => {
+    const { pathname } = new URL(req.url());
+    if (pathname.startsWith("/api/")) asked.push(pathname);
+  });
+  await page.goto("/");
+
+  await expect(page).toHaveTitle("Housemate — snap it now, find it later");
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+    "content",
+    "Photograph a drawer, the boiler or the fuse box. Housemate reads the photo and remembers what’s there."
+  );
+  await expect(page.getByRole("button")).toHaveText(["Add a photo", "Tour my home", "See an example home"]);
+
+  await page.getByRole("button", { name: "Tour my home" }).click();
+  await expect(page.getByText("Your camera and voice go to Google while the tour runs.")).toBeVisible();
+  expect(asked).toEqual([]);
+  expect(google.url).toBe("");
+
+  await page.getByRole("button", { name: "Start" }).click();
+  await live(page);
+  expect(asked).toEqual(["/api/tour/token"]);
+});

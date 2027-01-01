@@ -10,7 +10,11 @@ const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
   delete process.env.GEMINI_API_KEY;
+  delete (globalThis as any)[cloudflare]; // eslint-disable-line @typescript-eslint/no-explicit-any
 });
+
+/** Where OpenNext puts the Worker's bindings. */
+const cloudflare = Symbol.for("__cloudflare-context__");
 
 const request = (url: string, body: unknown) =>
   new NextRequest(`http://test${url}`, { method: "POST", body: JSON.stringify(body) });
@@ -235,4 +239,52 @@ test("the tour explains a missing key, a busy quota and other failures, without 
     assert.match(body, message);
     assert.doesNotMatch(body, /test-key/);
   }
+});
+
+/** Put a stand-in for Cloudflare's rate limiter where the route looks for it. */
+function bind(limit: (options: { key: string }) => Promise<{ success: boolean }>) {
+  (globalThis as any)[cloudflare] = { env: { TOUR_LIMITER: { limit } } }; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+/** A limiter allowing `most` requests per key. Returns the keys it was asked about. */
+function limiter(most: number) {
+  const keys: string[] = [];
+  bind(async ({ key }) => {
+    keys.push(key);
+    return { success: keys.filter((k) => k === key).length <= most };
+  });
+  return keys;
+}
+
+const visitor = (ip: string, origin = "http://test") =>
+  new NextRequest("http://test/api/tour/token", { method: "POST", headers: { origin, "cf-connecting-ip": ip } });
+
+test("a visitor over the limit is refused without asking Google", async () => {
+  const sent = tokens();
+  const keys = limiter(1);
+  assert.equal((await tourToken(visitor("1.1.1.1"))).status, 200);
+
+  const res = await tourToken(visitor("1.1.1.1"));
+  assert.equal(res.status, 429);
+  assert.deepEqual(await res.json(), { error: "Too many tries. Wait a minute." });
+  assert.equal(sent.length, 1);
+
+  assert.equal((await tourToken(visitor("2.2.2.2"))).status, 200);
+  assert.deepEqual(keys, ["1.1.1.1", "1.1.1.1", "2.2.2.2"]);
+});
+
+test("other sites' requests don't use up a visitor's limit", async () => {
+  tokens();
+  const keys = limiter(1);
+  assert.equal((await tourToken(visitor("1.1.1.1", "https://evil.example"))).status, 403);
+  assert.deepEqual(keys, []);
+  assert.equal((await tourToken(visitor("1.1.1.1"))).status, 200);
+});
+
+test("a broken limiter doesn't stop the tour", async (t) => {
+  tokens();
+  const logged = t.mock.method(console, "error", () => {});
+  bind(() => Promise.reject(new Error("down")));
+  assert.equal((await tourToken(visitor("1.1.1.1"))).status, 200);
+  assert.equal(logged.mock.callCount(), 1);
 });

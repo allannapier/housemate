@@ -37,7 +37,7 @@ Gemini is called from server-side route handlers, and in the tour directly from 
 |---|---|
 | `POST /api/analyse` | Sends the photo, room and note to Gemini `generateContent` with a response schema and a checklist per kind of photo. Gets back transcribed readings, details, items with positions, issues and maintenance. If a label needs a closer look, the browser crops it from the full-size photo and asks once more (`mode: "closeup"`). |
 | `POST /api/lookup` | Only when you tap **Look it up online** on a product card. Sends that photo, make, model and what was read to Gemini with the **Google Search** tool: likely models, specs, manual, error codes, common faults and recalls. Shown as written, with sources and Google's search suggestions, and kept on the card only if you choose. |
-| `POST /api/tour/token` | Only for **Tour my home**. Creates a single-use token, good for 10 minutes, with the model, instructions and the `save_item` and `update_item` functions locked into it. The browser uses it to connect to the Gemini **Live API**, sending the microphone and one camera frame a second, and plays the spoken replies. Refused to other sites' pages; not yet rate limited. |
+| `POST /api/tour/token` | Only for **Tour my home**. Creates a single-use token, good for 10 minutes, with the model, instructions and the `save_item` and `update_item` functions locked into it. The browser uses it to connect to the Gemini **Live API**, sending the microphone and one camera frame a second, and plays the spoken replies. Refused to other sites' pages, and limited to 5 a minute for each visitor. |
 | `POST /api/ask` | Sends the question and the house details (no photos) to Gemini, which answers from them with steps, urgency, when to call a professional, a cost estimate and the records it used. |
 
 - The API key is read from `GEMINI_API_KEY` **server-side only** and sent as the
@@ -58,12 +58,33 @@ House details live in browser `localStorage` and photos in IndexedDB, so nothing
 needs a sign-up. "See an example home" loads a fictional house
 (`lib/exampleHome.ts`). In the browser a photo becomes a 2048px copy for Gemini
 and a 1280px copy to keep; the API validates image type and size (~6MB cap).
-The server stores nothing. During a tour your camera and voice go straight to
-Google; item names and notes are cleaned of long numbers before they are shown.
+The server stores nothing.
+
+### What goes to Google during a tour
+
+The screen before **Start** says your camera and voice go to Google. While the
+tour runs, the browser sends Google what the microphone hears and one camera
+picture a second, straight from the phone, so point the camera away from people
+and private papers. Gemini is told not to record people, addresses, or serial and
+document numbers, and long numbers and postcodes are stripped from what it saves.
+That cleaning covers the text on your cards, not the sound and pictures already
+sent. The pictures you keep are stored only on your phone.
+
+### Cost and limits
+
+Turn on billing for the Gemini key and set a spend cap. Google's terms require
+the paid tier for apps offered to people in the UK or EEA, free-tier content is
+used to improve Google's products, and the site is public.
+
+Tour tokens are limited with Cloudflare's rate limiter (`TOUR_LIMITER` in
+`wrangler.jsonc`), by visitor IP address. The count is kept per Cloudflare
+location and changing address gets round it, so the spend cap is the real
+protection. Off Cloudflare (`npm run dev`, `npm start`) there is no limit, and
+the app does not limit the other Gemini routes.
 
 Search grounding has its own limits: a paid key has a monthly free allowance
 for Gemini 3 models, and on the free tier the lookup falls back to
-`gemini-2.5-flash-lite`. Set a budget cap if billing is on, as the site is public.
+`gemini-2.5-flash-lite`.
 
 ## Setup
 
@@ -124,6 +145,9 @@ secret is set. Each run uses Gemini quota.
   `npm run deploy` locally after `npx wrangler login`. Set `GEMINI_API_KEY` as a
   Worker secret (dashboard Settings → Variables and Secrets, or
   `npx wrangler secret put GEMINI_API_KEY`) — never commit it.
+- For preview builds of other branches, set the **non-production deploy command**
+  (Cloudflare → housemate → Settings → Build) to
+  `npx opennextjs-cloudflare build && npx opennextjs-cloudflare upload`.
 - Cloudflare preview addresses (`*-housemate.*.workers.dev`) are sent with
   `X-Robots-Tag: noindex`.
 - Either way the deployed URL must be public with no paywall or sign-up for
