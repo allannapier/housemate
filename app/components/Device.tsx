@@ -1,6 +1,7 @@
 import { daysUntil, dueText, shortDate } from "@/lib/home";
 import type { HouseRecord, Reminder } from "@/lib/types";
 import Icon from "./Icon";
+import LookUp from "./LookUp";
 import { RecordImage } from "./Photo";
 import { Facts, Issues, Steps } from "./Rows";
 
@@ -13,9 +14,10 @@ interface Props {
   onEdit: () => void;
   onAsk: () => void;
   onMarkDone: (reminderId: string) => void;
+  onKeepLookup: (web: HouseRecord["web"]) => void;
 }
 
-export default function Device({ record, reminders, example, onBack, onEdit, onAsk, onMarkDone }: Props) {
+export default function Device({ record, reminders, example, onBack, onEdit, onAsk, onMarkDone, onKeepLookup }: Props) {
   const model = [record.brand, record.model].filter(Boolean).join(" ");
   const noun =
     record.kind !== "appliance"
@@ -55,6 +57,9 @@ export default function Device({ record, reminders, example, onBack, onEdit, onA
           </div>
         ))}
         <Issues issues={record.issues ?? []} />
+        {(record.kind === "appliance" || record.brand || record.model) && (
+          <LookUp record={record} canKeep={!example} onKeep={onKeepLookup} />
+        )}
         {!!record.steps?.length && (
           <div>
             <h2>{record.stepsGeneral || !record.model ? "General steps" : "If it stops working"}</h2>

@@ -46,6 +46,16 @@ export interface Fact {
   confidence?: Confidence;
 }
 
+/** What Gemini found by searching the web. Google's terms: shown as written, with its search suggestions. */
+export interface Lookup {
+  text: string;
+  /** False when Gemini answered without searching. */
+  searched: boolean;
+  sources: { url: string; title: string }[];
+  /** Google's search suggestions, as HTML. */
+  suggestions?: string;
+}
+
 export interface HouseRecord {
   id: string;
   kind: RecordKind;
@@ -67,6 +77,8 @@ export interface HouseRecord {
   photoId?: string; // stored in IndexedDB
   photoUrl?: string; // bundled artwork for the example home
   photographed?: string; // ISO date
+  /** A web lookup the user chose to keep. Never sent back to Gemini. */
+  web?: Lookup & { at: string };
 }
 
 export type ReminderCategory = "service" | "safety" | "filter" | "warranty" | "other";

@@ -78,6 +78,21 @@ for (const [name, want] of Object.entries(expected)) {
   );
 }
 await browser?.close();
+
+// One real web lookup. It needs Search on the key, so it reports and never fails the run.
+{
+  const res = await fetch(new URL("/api/lookup", base), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Combi boiler", brand: "Worcester Bosch", model: "Greenstar 30i", facts: ["Error code: EA"] }),
+  });
+  const body = await res.json().catch(() => ({}));
+  console.log(
+    res.ok
+      ? `\nlookup: ${body.searched ? "searched the web" : "did NOT search"}, ${body.sources.length} sources, suggestions ${body.suggestions ? "present" : "missing"}\n${body.text}`
+      : `\nlookup: FAILED (${res.status}) ${body.error ?? ""}`
+  );
+}
 console.log(`\nTotal: ${found}/${wanted} checks, ${invented} unwanted, ${failed} failed calls`);
 if (flag("out")) await writeFile(flag("out"), JSON.stringify(results, null, 2));
 if (failed) process.exitCode = 1;

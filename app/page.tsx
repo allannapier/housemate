@@ -347,6 +347,7 @@ export default function App() {
       if (record) {
         return (
           <Device
+            key={record.id}
             record={record}
             reminders={home.reminders.filter((r) => r.recordId === record.id)}
             example={home.example}
@@ -362,6 +363,9 @@ export default function App() {
               goHome();
             }}
             onMarkDone={onMarkDone}
+            onKeepLookup={(web) =>
+              setHome({ ...home, records: home.records.map((r) => (r.id === record.id ? { ...r, web } : r)) })
+            }
           />
         );
       }

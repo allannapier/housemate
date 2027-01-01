@@ -1,6 +1,6 @@
 import { redact, redactItem, sensitiveLabel } from "./redact";
 import type {
-  AnalyseResult, AskResult, Box, CloseupResult, Confidence, Fact, RecordKind, ReminderCategory, Urgency, UtilityKind,
+  AnalyseResult, AskResult, Box, CloseupResult, Confidence, Fact, Lookup, RecordKind, ReminderCategory, Urgency, UtilityKind,
 } from "./types";
 
 /* Gemini output is untrusted: keep only fields of the expected shape. */
@@ -164,5 +164,19 @@ export function parseAsk(raw: any, ids: Set<string>): AskResult {
     cost: text(raw?.cost, 120) || undefined,
     safety: text(raw?.safety, 400) || undefined,
     sources: list(raw?.sources).filter((id) => ids.has(id)),
+  };
+}
+
+/** The text is left as Gemini wrote it (Google's terms); only the links are checked. */
+export function parseLookup(answer: string, grounding: any): Lookup {
+  const suggestions = grounding?.searchEntryPoint?.renderedContent;
+  const sources = list(grounding?.groundingChunks)
+    .map((c) => ({ url: typeof c?.web?.uri === "string" ? c.web.uri : "", title: text(c?.web?.title, 80) }))
+    .filter((s) => s.url.startsWith("https://"));
+  return {
+    text: answer.slice(0, 4000),
+    searched: sources.length > 0 || typeof suggestions === "string",
+    sources: [...new Map(sources.map((s) => [s.title || s.url, s])).values()].slice(0, 6),
+    suggestions: typeof suggestions === "string" && suggestions ? suggestions : undefined,
   };
 }

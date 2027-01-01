@@ -114,7 +114,7 @@ export default function CheckSave({ draft, photoUrl, error, saving, onChange, on
               className="in"
               id="model"
               value={[record.brand, record.model].filter(Boolean).join(" ")}
-              onChange={(e) => set({ brand: undefined, model: e.target.value })}
+              onChange={(e) => set({ brand: undefined, model: e.target.value, web: undefined })}
             />
             {record.model?.includes("?") && (
               <p className="muted small">“?” marks a character Gemini couldn’t read.</p>
