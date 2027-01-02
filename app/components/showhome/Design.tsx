@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { download, fileName, renderPhoto } from "@/lib/exportImage";
 import type { Found } from "@/lib/gemini"; // types only: it is server code
 import { itemPhoto } from "@/lib/photos";
-import { chosenShot, MAX_ITEMS, type Room } from "@/lib/shoot";
+import { chosenShot, cleanedOf, MAX_ITEMS, type Room } from "@/lib/shoot";
 import Icon from "../Icon";
 import Sources from "../Sources";
 import BeforeAfter from "./BeforeAfter";
@@ -34,7 +34,8 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
   const shot = chosenShot(room);
   const designs = shot.designs ?? [];
   const latest = designs.at(-1);
-  const before = useUrl(shot);
+  // Against the tidied picture where there is one, so the slider shows only the changes.
+  const before = useUrl(cleanedOf(room) ?? shot);
   const after = useUrl(latest);
   const name = room.name || "Room";
 

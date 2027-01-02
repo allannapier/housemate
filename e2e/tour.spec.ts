@@ -687,7 +687,7 @@ test("the first screen offers capture, and nothing goes to Google before Start",
   await expect(page).toHaveTitle("Showhome — film it as it is, show it at its best");
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     "content",
-    "Film your home. Showhome tidies each room with AI for a listing or a room tour, without hiding the house."
+    "Film your home. Showhome tidies each room with AI for a listing or room tour, and shows how a new sofa, paint or extension would look."
   );
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Film it as it is.Show it at its best.");
   await expect(page.getByText("We tidy the mess. We don’t hide the house.")).toBeVisible();
