@@ -1,4 +1,4 @@
-/** Pictures as they leave the app: marked as AI-staged where they are, sized, named and shared. */
+/** Pictures as they leave the app: marked as design ideas, named and shared. */
 
 const XMP_HEADER = "http://ns.adobe.com/xap/1.0/\0";
 
@@ -6,12 +6,12 @@ const XMP_HEADER = "http://ns.adobe.com/xap/1.0/\0";
 const XMP = `<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
 <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia">
-<dc:description><rdf:Alt><rdf:li xml:lang="x-default">AI-staged</rdf:li></rdf:Alt></dc:description>
+<dc:description><rdf:Alt><rdf:li xml:lang="x-default">Design idea, made with AI</rdf:li></rdf:Alt></dc:description>
 </rdf:Description></rdf:RDF></x:xmpmeta>
 <?xpacket end="w"?>`;
 
-/** Write "AI-staged" into a JPEG's metadata. Anything that isn't a JPEG comes back as it was. */
-export function tagAiStaged(jpeg: Uint8Array): Uint8Array<ArrayBuffer> {
+/** Say in a JPEG's metadata that AI made it. Anything that isn't a JPEG comes back as it was. */
+export function tagAiMade(jpeg: Uint8Array): Uint8Array<ArrayBuffer> {
   const copy = new Uint8Array(jpeg);
   if (copy[0] !== 0xff || copy[1] !== 0xd8) return copy;
   const body = new TextEncoder().encode(XMP_HEADER + XMP);
@@ -26,9 +26,11 @@ export function tagAiStaged(jpeg: Uint8Array): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export function fileName(number: number, room: string, mark: string, ext = "jpg"): string {
+export const DESIGN_MARK = "Design idea";
+
+export function fileName(project: string, what: string, ext = "jpg"): string {
   const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return [String(number).padStart(2, "0"), slug(room) || "room", slug(mark)].filter(Boolean).join("-") + "." + ext;
+  return `${slug(project) || "project"}-${slug(what)}.${ext}`;
 }
 
 export const loadPicture = (src: string) =>
@@ -52,32 +54,51 @@ export function cornerMark(ctx: CanvasRenderingContext2D, text: string, right: n
   ctx.fillText(text, right - width / 2, bottom - height / 2);
 }
 
-/**
- * One picture to send out. `mark` is drawn in the corner, `aiStaged` is written in the
- * file, and `shape` (width over height) crops the middle out for a post.
- */
-export async function renderPhoto(
-  src: string,
-  { mark, aiStaged, shape }: { mark: string; aiStaged: boolean; shape?: number }
-): Promise<Uint8Array<ArrayBuffer>> {
-  const img = await loadPicture(src);
-  const wide = shape ? Math.min(img.width, img.height * shape) : img.width;
-  const high = shape ? wide / shape : img.height;
-  const canvas = document.createElement("canvas");
-  // Posts are 1080 across.
-  canvas.width = shape ? 1080 : Math.round(wide);
-  canvas.height = shape ? Math.round(1080 / shape) : Math.round(high);
-  const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(img, (img.width - wide) / 2, (img.height - high) / 2, wide, high, 0, 0, canvas.width, canvas.height);
-  if (mark) {
-    const size = Math.max(14, Math.round(canvas.width / 48));
-    cornerMark(ctx, mark, canvas.width - size, canvas.height - size, size);
-  }
+const toFileBytes = async (canvas: HTMLCanvasElement) => {
   const blob = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn’t make the picture."))), "image/jpeg", 0.92)
   );
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  return aiStaged ? tagAiStaged(bytes) : bytes;
+  return tagAiMade(new Uint8Array(await blob.arrayBuffer()));
+};
+
+const markSize = (width: number) => Math.max(14, Math.round(width / 40));
+
+/** The new look on its own, marked in the corner. */
+export async function renderDesign(src: string): Promise<Uint8Array<ArrayBuffer>> {
+  const img = await loadPicture(src);
+  const canvas = document.createElement("canvas");
+  canvas.width = img.width;
+  canvas.height = img.height;
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(img, 0, 0);
+  const size = markSize(canvas.width);
+  cornerMark(ctx, DESIGN_MARK, canvas.width - size, canvas.height - size, size);
+  return toFileBytes(canvas);
+}
+
+/** One picture: the original on the left, the design on the right, each labelled. */
+export async function renderSideBySide(before: string, after: string): Promise<Uint8Array<ArrayBuffer>> {
+  const [a, b] = await Promise.all([loadPicture(before), loadPicture(after)]);
+  // Both sides take the design's shape; the original is cropped to fit if it differs.
+  const width = Math.min(1440, b.width);
+  const height = Math.round((width * b.height) / b.width);
+  const gap = Math.round(width / 120);
+  const canvas = document.createElement("canvas");
+  canvas.width = width * 2 + gap;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const size = markSize(width);
+  [a, b].forEach((img, i) => {
+    const scale = Math.max(width / img.width, height / img.height);
+    const w = width / scale;
+    const h = height / scale;
+    const left = i * (width + gap);
+    ctx.drawImage(img, (img.width - w) / 2, (img.height - h) / 2, w, h, left, 0, width, height);
+    cornerMark(ctx, i ? DESIGN_MARK : "Before", left + width - size, height - size, size);
+  });
+  return toFileBytes(canvas);
 }
 
 export const canShare = (files: File[]) => !!files.length && !!navigator.canShare?.({ files });

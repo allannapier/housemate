@@ -41,37 +41,6 @@ async function failure(res: Response) {
 const answerText = (parts?: { text?: string; thought?: boolean }[]) =>
   parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim();
 
-/** On the free tier the newest models have no Search; this one does. */
-const FREE_SEARCH_MODEL = "gemini-2.5-flash-lite";
-
-interface GroundingMetadata {
-  searchEntryPoint?: { renderedContent?: string };
-  groundingChunks?: { web?: { uri?: string; title?: string } }[];
-}
-
-/** Ask Gemini with Google Search. The reply is prose, shown to the user exactly as written. */
-export async function geminiSearch(parts: GeminiPart[]) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error("GEMINI_API_KEY is not set");
-
-  const body = { contents: [{ role: "user", parts }], tools: [{ google_search: {} }], generationConfig: { temperature: 0.2 } };
-  const first = process.env.GEMINI_SEARCH_MODEL?.trim() || geminiModel();
-  let res = await post(first, key, body);
-  if ([400, 403, 404, 429].includes(res.status) && first !== FREE_SEARCH_MODEL) {
-    console.warn(`Search failed on ${first}, trying ${FREE_SEARCH_MODEL}:`, (await failure(res)).message);
-    res = await post(FREE_SEARCH_MODEL, key, body);
-  }
-  if (!res.ok) throw await failure(res);
-
-  const data = (await res.json()) as {
-    candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; groundingMetadata?: GroundingMetadata }[];
-  };
-  const candidate = data.candidates?.[0];
-  const text = answerText(candidate?.content?.parts);
-  if (!text) throw new Error("Gemini returned an empty response");
-  return { text, grounding: candidate?.groundingMetadata };
-}
-
 export function geminiLiveModel(): string {
   return process.env.GEMINI_LIVE_MODEL?.trim() || "gemini-4-live";
 }
@@ -171,6 +140,9 @@ interface ImageData {
   mimeType: string;
 }
 
+/** A picture of an exact thing to add. `label` says which one it is, where that is known. */
+export type Reference = ImageData & { label?: string };
+
 /** What Google Search gave a picture, which has to be shown with it. */
 export interface Found {
   suggestions?: string;
@@ -205,14 +177,18 @@ function foundIn(steps: NonNullable<Interaction["steps"]>): Found | undefined {
 export async function geminiImage(
   prompt: string,
   image: ImageData,
-  { references = [], search = false, aspectRatio }: { references?: ImageData[]; search?: boolean; aspectRatio?: string } = {}
+  { references = [], search = false, aspectRatio }: { references?: Reference[]; search?: boolean; aspectRatio?: string } = {}
 ) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY is not set");
 
   const input = [
     { type: "text", text: prompt },
-    ...references.flatMap((r) => [{ type: "text", text: "Item to use:" }, imagePart(r)]),
+    ...references.flatMap((r) => [
+      // The label is data, often a shop's own title, so it is quoted.
+      { type: "text", text: r.label ? `Item to use, ${JSON.stringify(r.label)}:` : "Item to use:" },
+      imagePart(r),
+    ]),
     ...(references.length ? [{ type: "text", text: "Photograph to edit:" }] : []),
     imagePart(image),
   ];

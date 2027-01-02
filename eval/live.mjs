@@ -1,10 +1,10 @@
-// Says "this is the boiler", then "no, that's in the garage", then "remove the clutter from the
-// table", to real Gemini, with a photo of a boiler, as the tour does.
+// Says "paint the cupboard navy", then "now make it white", to real Gemini, with a photo of a
+// boiler cupboard, as Talk it through does.
 // It gets its token from a running Housemate (which needs a Gemini key) and needs espeak-ng.
 // Usage: node --import tsx eval/live.mjs <base-url>
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { audioMessage, INPUT_RATE, newLog, readMessage, runCalls, setupMessage, socketUrl, toBase64, videoMessage } from "../lib/live.ts";
+import { audioMessage, INPUT_RATE, readMessage, runCalls, setupMessage, socketUrl, toBase64, videoMessage } from "../lib/live.ts";
 
 const [base] = process.argv.slice(2);
 if (!base) {
@@ -28,7 +28,7 @@ function speak(words) {
   return new Uint8Array(out.buffer);
 }
 
-const SAID = ["This is the boiler.", "No, that's in the garage.", "Remove the clutter from the table."];
+const SAID = ["Paint the cupboard navy blue.", "Now make it white instead."];
 const clips = SAID.map(speak);
 const photo = (await readFile(new URL("./photos/boiler-front.jpg", import.meta.url))).toString("base64");
 
@@ -45,10 +45,9 @@ const calls = [];
 const replies = SAID.map(() => 0); // spoken stretches for each thing said, split by tool calls and ends of turns
 let said = 0; // which of SAID is being answered
 let speaking = false;
-let caption = "";
+let heard = "";
 let problem = "";
-let log = newLog();
-let clean;
+const asks = [];
 let timer, quiet;
 
 await new Promise((done) => {
@@ -94,14 +93,13 @@ await new Promise((done) => {
       speaking = true;
       clearTimeout(quiet);
     }
-    caption += message.caption;
+    heard += message.heard;
     if (message.calls.length) {
       calls.push(...message.calls.map((call) => ({ ...call, said })));
       speaking = false;
       clearTimeout(quiet);
-      const done = runCalls(log, message.calls, undefined, `data:image/jpeg;base64,${photo}`);
-      log = done.log;
-      clean ??= done.clean;
+      const done = runCalls(message.calls, true);
+      if (done.ask) asks.push(done.ask);
       ws.send(done.reply);
     }
     if (message.turnComplete) {
@@ -114,16 +112,14 @@ await new Promise((done) => {
 });
 
 console.log(`Calls: ${JSON.stringify(calls.map(({ name, args }) => ({ call: name, ...args })))}`);
-console.log(`Saved: ${JSON.stringify(log.things)}`);
-console.log(`Spoken replies: ${replies.join(", ")}. Said: ${caption || "(nothing)"}`);
-const [boiler] = log.things;
+console.log(`Spoken replies: ${replies.join(", ")}. Heard: ${heard || "(nothing)"}`);
 const failures = [
   problem,
-  calls.map((c) => c.name).join() !== "save_item,update_item,clean_photo" &&
-    "Expected one save_item call, then one update_item, then one clean_photo.",
-  !/table/i.test(clean?.request ?? "") && "Expected the photo to be cleaned to be asked for, naming the table.",
-  !(log.things.length === 1 && /boiler/i.test(boiler.name)) && "Expected one saved thing, the boiler.",
-  boiler?.room !== "Garage" && "Expected the boiler to be moved to the garage.",
+  calls.map((c) => c.name).join() !== "remodel_photo,remodel_photo" && "Expected one remodel_photo call for each thing said.",
+  !/navy/i.test(asks[0]?.request ?? "") && "Expected the first change to ask for navy.",
+  !/white/i.test(asks[1]?.request ?? "") && "Expected the second change to ask for white.",
+  asks[1] && !asks[1].same && "Expected the second change to be to the same thing.",
+  !/navy/i.test(heard) && "Expected what was said to be written down.",
   replies.some((count) => count !== 1) && "Expected exactly one spoken reply to each thing said.",
 ].filter(Boolean);
 for (const failure of failures) console.error(`FAILED: ${failure}`);
