@@ -4,7 +4,7 @@
  */
 import type { Product } from "./shoot";
 
-const SEARCH = "https://api.trychannel3.com/v1/search";
+const API = "https://api.trychannel3.com/v1";
 const COUNTRIES = "US GB AU CA IE DE AT FR BE IT ES NL SE FI PT CZ GR RO CH PL".split(" ");
 const LIMIT = 8;
 const MAX_IMAGE_BYTES = 6_000_000;
@@ -15,6 +15,13 @@ export class ShopError extends Error {
   constructor(public status: number, message: string) {
     super(message);
   }
+}
+
+/** What to say when Channel3 refuses for its own reasons, whatever was asked for. */
+export function shopRefusal(status: number): [string, number] | null {
+  if (status === 402) return ["Shop search has used up its searches for this month.", 503];
+  if (status === 429) return ["Shop search is busy. Try again in a moment.", 429];
+  return null;
 }
 
 /** The shops of the visitor's own country, as Cloudflare sees it, or British ones. */
@@ -39,38 +46,79 @@ const https = (url: unknown): url is string => typeof url === "string" && url.st
 
 const costOf = (o: Offer) => o.price?.price ?? o.price?.amount;
 
-/** One card: its picture and the cheapest shop that pays, or the cheapest if none does. */
-function toProduct(listed: Listed): Product | null {
+const bare = (host: string) => host.toLowerCase().replace(/^www\./, "");
+const shopOf = (o: Offer) => bare(o.domain ?? new URL(o.url!).hostname);
+const priced = (o: Offer) => https(o.url) && typeof costOf(o) === "number" && !!o.price?.currency;
+
+function pictureOf(listed: Listed): string | undefined {
   const images = [...(listed.images ?? [])].sort((a, b) => Number(!!b.is_main_image) - Number(!!a.is_main_image));
   // The cut-out without a background first: it is the better picture of the thing alone.
-  const image = images.flatMap((i) => [i.cleaned_url, i.url]).find(https);
-  const offers = (listed.offers ?? []).filter(
-    (o) => https(o.url) && typeof costOf(o) === "number" && o.price?.currency && o.availability !== "OutOfStock"
-  );
+  return images.flatMap((i) => [i.cleaned_url, i.url]).find(https);
+}
+
+const withOffer = (offer: Offer) => ({
+  price: costOf(offer)!,
+  currency: offer.price!.currency!,
+  shop: shopOf(offer),
+  url: offer.url!,
+});
+
+/** One card: its picture and the cheapest shop that pays, or the cheapest if none does. */
+function toProduct(listed: Listed): Product | null {
+  const image = pictureOf(listed);
+  const offers = (listed.offers ?? []).filter((o) => priced(o) && o.availability !== "OutOfStock");
   const pays = (o: Offer) => ((o.max_commission_rate ?? 0) > 0 ? 0 : 1);
   const [offer] = offers.sort((a, b) => pays(a) - pays(b) || costOf(a)! - costOf(b)!);
   if (!listed.id || !listed.title || !image || !offer) return null;
-  return {
-    id: listed.id,
-    title: listed.title.slice(0, 140),
-    image,
-    price: costOf(offer)!,
-    currency: offer.price!.currency!,
-    shop: (offer.domain ?? new URL(offer.url!).hostname).replace(/^www\./, ""),
-    url: offer.url!,
-  };
+  return { id: listed.id, title: listed.title.slice(0, 140), image, ...withOffer(offer) };
+}
+
+/**
+ * The product on a page the owner linked to. They may own it already, so it needs no price
+ * or stock, and the link stays with their shop: another, cheaper one is never swapped in.
+ */
+function toLinked(listed: Listed, link: URL): Product | null {
+  const image = pictureOf(listed);
+  if (!listed.id || !listed.title || !image) return null;
+  const site = bare(link.hostname);
+  const theirs = (listed.offers ?? [])
+    .filter((o) => priced(o) && (site === shopOf(o) || site.endsWith(`.${shopOf(o)}`)))
+    .sort((a, b) => Number(a.availability === "OutOfStock") - Number(b.availability === "OutOfStock"));
+  const where = theirs.length ? withOffer(theirs[0]) : { shop: site, url: link.href };
+  return { id: listed.id, title: listed.title.slice(0, 140), image, ...where };
+}
+
+async function channel3<T>(endpoint: string, body: object, timeout: number): Promise<T> {
+  const res = await fetch(`${API}/${endpoint}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": process.env.CHANNEL3_API_KEY! },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeout),
+  });
+  if (!res.ok) throw new ShopError(res.status, (await res.text()).slice(0, 300));
+  return (await res.json()) as T;
 }
 
 export async function searchShops(query: string, country: string): Promise<Product[]> {
-  const res = await fetch(SEARCH, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-api-key": process.env.CHANNEL3_API_KEY! },
-    body: JSON.stringify({ query, limit: LIMIT, config: { country } }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new ShopError(res.status, (await res.text()).slice(0, 300));
-  const body = (await res.json()) as { products?: Listed[] };
+  const body = await channel3<{ products?: Listed[] }>("search", { query, limit: LIMIT, config: { country } }, 10_000);
   return (body.products ?? []).flatMap((p) => toProduct(p) ?? []);
+}
+
+/** Channel3 reads the page, so our server never fetches an address a visitor typed. */
+export async function lookupShop(link: URL): Promise<Product | null> {
+  // A page it hasn't seen is fetched while we wait, which takes longer than a search.
+  const body = await channel3<{ product?: Listed }>("lookup", { url: link.href }, 30_000);
+  return body.product ? toLinked(body.product, link) : null;
+}
+
+/** A web page's address worth looking up, or null. */
+export function productPage(value: unknown): URL | null {
+  if (typeof value !== "string" || value.length > 2000 || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  // A name with a dot that isn't a number: a public site, not something on a private network.
+  if (!/^https?:$/.test(url.protocol) || !/\.[a-z][a-z0-9-]+$/i.test(url.hostname)) return null;
+  url.username = url.password = "";
+  return url;
 }
 
 /*

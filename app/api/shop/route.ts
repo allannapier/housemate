@@ -3,7 +3,7 @@ import { overLimit } from "@/lib/limits";
 import { fromOwnPage } from "@/lib/ownPage";
 import { refuse } from "@/lib/pictureRoute";
 import { redact } from "@/lib/redact";
-import { searchShops, ShopError, shopConfigured, shopCountry, signPicture } from "@/lib/shop";
+import { searchShops, ShopError, shopConfigured, shopCountry, shopRefusal, signPicture } from "@/lib/shop";
 
 /** What to look for in, products with prices and buy links out. Nothing is stored here. */
 export async function POST(req: NextRequest) {
@@ -24,8 +24,6 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error("shop search failed", err);
     const status = err instanceof ShopError ? err.status : 0;
-    if (status === 402) return refuse("Shop search has used up its searches for this month.", 503);
-    if (status === 429) return refuse("Shop search is busy. Try again in a moment.", 429);
-    return refuse("Couldn’t search the shops just now.", 502);
+    return refuse(...(shopRefusal(status) ?? (["Couldn’t search the shops just now.", 502] as const)));
   }
 }

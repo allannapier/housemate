@@ -3,8 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, before, test } from "node:test";
 import { NextRequest } from "next/server";
 import { GET as picture } from "@/app/api/shop/picture/route";
+import { POST as shopLink } from "@/app/api/shop/link/route";
 import { POST as shop } from "@/app/api/shop/route";
 import { SESSION_COOKIE, signSession } from "@/lib/auth";
+import { findLink } from "@/lib/productLink";
 import { bind, d1, unbind } from "./fakes";
 
 const realFetch = globalThis.fetch;
@@ -152,4 +154,85 @@ test("only pictures that a search signed are fetched, and only pictures are pass
 
   reply = () => new Response("<svg onload=alert(1)>", { headers: { "content-type": "image/svg+xml" } });
   assert.equal((await get(image, signature)).status, 502);
+});
+
+const paste = (url: unknown, headers: Record<string, string> = {}) =>
+  shopLink(
+    new NextRequest("http://test/api/shop/link", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+      headers: { cookie, origin: "http://test", ...headers },
+    })
+  );
+
+test("a link gives the product with the owner's own shop, never a cheaper one", async () => {
+  let offers = [
+    offer("cheap.example", 100, { max_commission_rate: 0.1 }),
+    offer("dfs.example", 900, { availability: "OutOfStock" }),
+    offer("dfs.example", 950),
+  ];
+  const sent = web(() => Response.json({ product: listed("a", offers) }));
+  const link = "https://user:pw@www.dfs.example/sofas/zinc?colour=grey";
+
+  const { product } = await (await paste(link)).json();
+  assert.equal(sent[0].url, "https://api.trychannel3.com/v1/lookup");
+  assert.deepEqual(JSON.parse(sent[0].init!.body as string), { url: "https://www.dfs.example/sofas/zinc?colour=grey" });
+  assert.equal(product.shop, "dfs.example");
+  assert.equal(product.price, 950);
+  assert.equal(product.url, "https://www.buy.trychannel3.com/dfs.example");
+  assert.equal(product.image, "https://cdn.example/sofa.jpg");
+  assert.ok(product.signature);
+
+  // Their shop isn't among the offers, or there are none: their own link, and no price.
+  for (offers of [[offer("cheap.example", 100)], []]) {
+    const other = (await (await paste(link)).json()).product;
+    assert.equal(other.url, "https://www.dfs.example/sofas/zinc?colour=grey");
+    assert.equal(other.shop, "dfs.example");
+    assert.equal(other.price, undefined);
+  }
+});
+
+test("a link that can't be used says to add a screenshot, and only web pages are looked up", async () => {
+  let reply = () => new Response("URL is not a product page", { status: 422 });
+  const sent = web(() => reply());
+  assert.equal((await paste("https://shop.example/x", { origin: "http://elsewhere" })).status, 403);
+  for (const bad of ["sofa", "javascript:alert(1)", "file:///etc/passwd", "http://localhost/x", "http://10.0.0.1/x", null]) {
+    assert.equal((await paste(bad)).status, 400, String(bad));
+  }
+  assert.equal(sent.length, 0);
+
+  const unread = await paste("https://shop.example/category");
+  assert.equal(unread.status, 502);
+  assert.match((await unread.json()).error, /screenshot/);
+
+  reply = () => Response.json({ product: { id: "a", title: "No picture", images: [] } });
+  assert.equal((await paste("https://shop.example/x")).status, 404);
+
+  reply = () => new Response("pay up", { status: 402 });
+  assert.match((await (await paste("https://shop.example/x")).json()).error, /this month/);
+
+  delete process.env.CHANNEL3_API_KEY;
+  assert.match((await (await paste("https://shop.example/x")).json()).error, /screenshot/);
+});
+
+test("links count against the shop cap", async () => {
+  const db = new DatabaseSync(":memory:");
+  bind({ DB: d1(db) });
+  process.env.HOME_DAILY_SEARCHES = "1";
+  const sent = web(() => Response.json({ products: [] }));
+  await search("sofa");
+  assert.equal((await paste("https://shop.example/x")).status, 429);
+  assert.equal(sent.length, 1);
+});
+
+test("a link is found in what was typed or shared", () => {
+  assert.deepEqual(findLink("Check out this sofa https://shop.example/p/1?c=2."), {
+    text: "https://shop.example/p/1?c=2",
+    url: "https://shop.example/p/1?c=2",
+  });
+  assert.equal(findLink("www.shop.example/tv under the window")?.url, "https://www.shop.example/tv");
+  assert.equal(findLink("ikea.com/gb/en/p/kivik-123")?.url, "https://ikea.com/gb/en/p/kivik-123");
+  for (const text of ["green velvet sofa", "e.g. a sofa", "2.5m/3m rug", "a sofa and/or chair", ""]) {
+    assert.equal(findLink(text), null, text);
+  }
 });
