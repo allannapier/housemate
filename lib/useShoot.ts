@@ -2,7 +2,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deletePhoto, savePhoto, showPhoto, toJpeg } from "./photos";
 import { roomFrom } from "./home";
-import { chosenShot, cleanedOf, emptyShoot, setCleaned, variantOf, type Picture, type Room, type Shoot } from "./shoot";
+import {
+  chosenShot,
+  cleanedOf,
+  emptyShoot,
+  setCleaned,
+  variantOf,
+  type Mode,
+  type Picture,
+  type Room,
+  type Shoot,
+  type Style,
+} from "./shoot";
 import type { HouseRecord } from "./types";
 import { uid } from "./types";
 
@@ -27,7 +38,7 @@ function load(key: string, demoId?: string): Shoot {
 }
 
 /** What Gemini is told about a room, from the records made of it. */
-export function roomFacts(room: Room, records: HouseRecord[]) {
+export function roomFacts(room: Pick<Room, "name">, records: HouseRecord[]) {
   // Records use the usual name, so a "Second bedroom" takes the "Bedroom" ones.
   const names = [room.name, roomFrom(room.name)].map((n) => n.toLowerCase()).filter(Boolean);
   const here = records.filter((r) => names.includes(r.room.toLowerCase()));
@@ -37,6 +48,24 @@ export function roomFacts(room: Room, records: HouseRecord[]) {
     keep: here.filter((r) => r.kind !== "place").map((r) => r.name),
     defects: here.flatMap((r) => r.issues?.map((i) => i.title) ?? []),
   };
+}
+
+/** Send a still to be cleaned, and get the cleaned picture back as a data URL. */
+export async function requestCleaned(
+  source: string,
+  facts: ReturnType<typeof roomFacts> & { mode: Mode; style: Style; request?: string },
+  signal?: AbortSignal
+): Promise<string> {
+  const [head, imageBase64] = (await toJpeg(source)).split(",");
+  const res = await fetch("/api/clean", {
+    signal,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...facts, imageBase64, mimeType: head.slice(5, head.indexOf(";")) }),
+  }).catch(() => null);
+  const data = await res?.json().catch(() => null);
+  if (!res?.ok || !data?.imageBase64) throw new Error(data?.error ?? "Couldn’t clean that photo. Please try again.");
+  return `data:${data.mimeType};base64,${data.imageBase64}`;
 }
 
 export function useShoot(account?: string, demoId?: string) {
@@ -79,23 +108,15 @@ export function useShoot(account?: string, demoId?: string) {
     try {
       const source = await pictureUrl(shot);
       if (!source) throw new Error("That photo is no longer on this device.");
-      const [head, imageBase64] = (await toJpeg(source)).split(",");
-      const res = await fetch("/api/clean", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...roomFacts(room, records),
-          imageBase64,
-          mimeType: head.slice(5, head.indexOf(";")),
-          mode: room.mode,
-          style: room.style,
-        }),
-      }).catch(() => null);
-      const data = await res?.json().catch(() => null);
-      if (!res?.ok || !data?.imageBase64) throw new Error(data?.error ?? "Couldn’t clean that photo. Please try again.");
+      const cleaned = await requestCleaned(source, {
+        ...roomFacts(room, records),
+        mode: room.mode,
+        style: room.style,
+        request: shot.ask,
+      });
 
       const id = uid();
-      await savePhoto(id, `data:${data.mimeType};base64,${data.imageBase64}`).catch(() => {
+      await savePhoto(id, cleaned).catch(() => {
         throw new Error("Couldn’t save the picture on this device. Free some space and try again.");
       });
       const still = stillThere();

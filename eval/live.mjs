@@ -1,5 +1,5 @@
-// Says "this is the boiler", then "no, that's in the garage", to real Gemini, with a photo of one,
-// as the tour does.
+// Says "this is the boiler", then "no, that's in the garage", then "remove the clutter from the
+// table", to real Gemini, with a photo of a boiler, as the tour does.
 // It gets its token from a running Housemate (which needs a Gemini key) and needs espeak-ng.
 // Usage: node --import tsx eval/live.mjs <base-url>
 import { execFileSync } from "node:child_process";
@@ -28,7 +28,7 @@ function speak(words) {
   return new Uint8Array(out.buffer);
 }
 
-const SAID = ["This is the boiler.", "No, that's in the garage."];
+const SAID = ["This is the boiler.", "No, that's in the garage.", "Remove the clutter from the table."];
 const clips = SAID.map(speak);
 const photo = (await readFile(new URL("./photos/boiler-front.jpg", import.meta.url))).toString("base64");
 
@@ -48,6 +48,7 @@ let speaking = false;
 let caption = "";
 let problem = "";
 let log = newLog();
+let clean;
 let timer, quiet;
 
 await new Promise((done) => {
@@ -98,8 +99,9 @@ await new Promise((done) => {
       calls.push(...message.calls.map((call) => ({ ...call, said })));
       speaking = false;
       clearTimeout(quiet);
-      const done = runCalls(log, message.calls);
+      const done = runCalls(log, message.calls, undefined, `data:image/jpeg;base64,${photo}`);
       log = done.log;
+      clean ??= done.clean;
       ws.send(done.reply);
     }
     if (message.turnComplete) {
@@ -117,7 +119,9 @@ console.log(`Spoken replies: ${replies.join(", ")}. Said: ${caption || "(nothing
 const [boiler] = log.things;
 const failures = [
   problem,
-  calls.map((c) => c.name).join() !== "save_item,update_item" && "Expected one save_item call, then one update_item.",
+  calls.map((c) => c.name).join() !== "save_item,update_item,clean_photo" &&
+    "Expected one save_item call, then one update_item, then one clean_photo.",
+  !/table/i.test(clean?.request ?? "") && "Expected the photo to be cleaned to be asked for, naming the table.",
   !(log.things.length === 1 && /boiler/i.test(boiler.name)) && "Expected one saved thing, the boiler.",
   boiler?.room !== "Garage" && "Expected the boiler to be moved to the garage.",
   replies.some((count) => count !== 1) && "Expected exactly one spoken reply to each thing said.",

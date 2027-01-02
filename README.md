@@ -16,7 +16,8 @@ Hackathon** (deadline 11 January 2027, 07:59 GMT).
 1. **Film or add photos** — walk room to room with the live tour (talking is
    optional; "this is the kitchen" names the room, **Take photo** keeps a view),
    or add one photo per room. The tour keeps the four sharpest stills of each
-   room, taken apart in time, and you pick one or retake it.
+   room, taken apart in time, and you pick one or retake it. Say "remove the
+   clutter from the table" and Gemini takes a still and cleans it there and then.
 2. **Clean** — **Tidy** removes the mess; **Staged** also adds light styling
    (Bright & minimal, Cosy or Scandinavian). A slider compares before and after.
    Each result is kept, so only **Regenerate** costs another picture.
@@ -144,7 +145,7 @@ Gemini is called from server-side route handlers, and in the tour directly from 
 | `POST /api/lookup` | Only when you tap **Look it up online** on a product card. Sends that photo, make, model and what was read to Gemini with the **Google Search** tool: likely models, specs, manual, error codes, common faults and recalls. Shown as written, with sources and Google's search suggestions, and kept on the card only if you choose. |
 | `POST /api/clean` | Sends one room photo and the cleaning rules to a Gemini image model through the **Interactions API**, with `store: false`, and returns the edited photo. Nothing is kept on the server. Refused to other sites' pages. |
 | `POST /api/listing` | Sends room names, appliance names and your note to Gemini and gets listing copy back with a response schema. Nothing from drawers or documents, and no stopcock or key locations. |
-| `POST /api/tour/token` | Only for filming. Creates a single-use token, good for 10 minutes, with the model, instructions and the `start_room`, `save_item` and `update_item` functions locked into it. The browser uses it to connect to the Gemini **Live API**, sending the microphone and one camera frame a second, and plays the spoken replies. Refused to other sites' pages, and limited to 5 a minute for each visitor. |
+| `POST /api/tour/token` | Only for filming. Creates a single-use token, good for 10 minutes, with the model, instructions and the `start_room`, `save_item`, `update_item` and `clean_photo` functions locked into it. The browser uses it to connect to the Gemini **Live API**, sending the microphone and one camera frame a second, and plays the spoken replies. Refused to other sites' pages, and limited to 5 a minute for each visitor. |
 | `POST /api/ask` | Sends the question and the house details (no photos) to Gemini, which answers from them with steps, urgency, when to call a professional, a cost estimate and the records it used. |
 
 - The API key is read from `GEMINI_API_KEY` **server-side only** and sent as the
@@ -173,7 +174,8 @@ homes (see [Saved homes](#saved-homes)).
 
 ### What goes to Google
 
-Cleaning sends the chosen photo of that room to Google. Writing a listing sends
+Cleaning sends the chosen photo of that room to Google (asking for it on the tour
+sends a still straight away, before anything is saved). Writing a listing sends
 room and appliance names and your note. Nothing else about the rooms leaves the
 device.
 

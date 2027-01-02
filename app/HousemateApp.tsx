@@ -17,11 +17,13 @@ import {
   newRoom,
   newShot,
   photoIds,
+  variantOf,
   type Room,
 } from "@/lib/shoot";
 import { uid, type AnalyseResult, type AskResult, type CloseupResult, type HouseRecord } from "@/lib/types";
 import { savedNote, useHome } from "@/lib/useHome";
 import { useShoot } from "@/lib/useShoot";
+import { useTourCleans } from "@/lib/useTourCleans";
 import AddPhoto from "./components/AddPhoto";
 import CheckSave, { type Draft } from "./components/CheckSave";
 import Device from "./components/Device";
@@ -87,6 +89,7 @@ export default function App({ email, demoId }: Props) {
   // The same lists, for the back button's listener.
   const unsaved = useRef<{ things: Capture[]; rooms: Filmed[] }>({ things: [], rooms: [] });
   const savingTour = useRef(false);
+  const { cleans, cleanOnTour, clearCleans } = useTourCleans();
   function keepCaptured(things: Capture[]) {
     unsaved.current = { ...unsaved.current, things };
     setCaptured(things);
@@ -99,6 +102,7 @@ export default function App({ email, demoId }: Props) {
   function clearTour() {
     keepCaptured([]);
     keepFilmed([]);
+    clearCleans();
   }
   /** True if nothing is waiting to be saved, or the user agrees to lose it. */
   function discardTour() {
@@ -206,8 +210,20 @@ export default function App({ email, demoId }: Props) {
       const added: Room[] = [];
       for (const room of rooms) {
         const shots = [];
-        for (const url of room.urls) shots.push(newShot(await store(url)));
-        added.push(newRoom(room.name.trim(), shots, shots[room.chosen].id));
+        let mode: Room["mode"] = "tidy";
+        for (const [i, url] of room.urls.entries()) {
+          const shot = newShot(await store(url));
+          const clean = cleans.find((c) => c.still === url);
+          if (clean) {
+            shot.ask = clean.request || undefined;
+            if (clean.after) {
+              shot.cleaned[variantOf({ mode: clean.mode, style: "bright" })] = { id: await store(clean.after) };
+            }
+            if (i === room.chosen) mode = clean.mode;
+          }
+          shots.push(shot);
+        }
+        added.push({ ...newRoom(room.name.trim(), shots, shots[room.chosen].id), mode });
       }
       // Discarded with the back button while the photos were being stored.
       if (nothingUnsaved()) return dropPhotos();
@@ -501,7 +517,14 @@ export default function App({ email, demoId }: Props) {
           error={error}
           onThings={keepCaptured}
           onRooms={keepFilmed}
-          onStart={() => go({ name: "tour", live: true })}
+          cleans={cleans}
+          onClean={(job) =>
+            cleanOnTour(job, [...(home?.example ? [] : (home?.records ?? [])), ...tourRecords(unsaved.current.things)])
+          }
+          onStart={() => {
+            clearCleans();
+            go({ name: "tour", live: true });
+          }}
           onSave={saveTour}
           onClose={closeTour}
         />

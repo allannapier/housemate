@@ -218,10 +218,14 @@ test("a tour token is single use, short lived and locked to the whole session", 
       ["start_room", "BLOCKING"],
       ["save_item", "BLOCKING"],
       ["update_item", "BLOCKING"],
+      ["clean_photo", "BLOCKING"],
     ]
   );
   assert.deepEqual(declared[1].parameters.properties.kind.enum, ["place", "appliance", "utility"]);
   assert.deepEqual(declared[2].parameters.required, ["number"]);
+  assert.deepEqual(declared[3].parameters.required, ["request"]);
+  assert.deepEqual(declared[3].parameters.properties.mode.enum, ["tidy", "staged"]);
+  assert.match(setup.systemInstruction.parts[0].text, /call clean_photo first/);
 });
 
 test("the tour model can be changed", async () => {

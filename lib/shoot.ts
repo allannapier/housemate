@@ -23,6 +23,8 @@ export interface Picture {
 
 export interface Shot extends Picture {
   cleaned: Partial<Record<Variant, Picture>>;
+  /** What the owner asked to have cleared from it, said on the tour. */
+  ask?: string;
 }
 
 export interface Room {
@@ -55,7 +57,7 @@ export const newRoom = (name: string, shots: Shot[], chosen = shots[0].id): Room
 });
 
 export const chosenShot = (room: Room): Shot => room.shots.find((s) => s.id === room.chosen) ?? room.shots[0];
-export const variantOf = (room: Room): Variant => (room.mode === "tidy" ? "tidy" : `staged:${room.style}`);
+export const variantOf = (room: Pick<Room, "mode" | "style">): Variant => (room.mode === "tidy" ? "tidy" : `staged:${room.style}`);
 export const cleanedOf = (room: Room): Picture | undefined => chosenShot(room).cleaned[variantOf(room)];
 
 const AUTO_NAME = /^Room \d+$/;
@@ -81,7 +83,9 @@ export function addRooms(shoot: Shoot, added: Room[]): Shoot {
   for (const room of added) {
     const at = rooms.findIndex((r) => !isAutoName(r.name) && r.name.toLowerCase() === room.name.toLowerCase());
     if (at >= 0) {
-      rooms[at] = { ...rooms[at], shots: [...room.shots, ...rooms[at].shots], chosen: room.chosen };
+      // A still that arrives already cleaned brings the setting it was cleaned with.
+      const { mode, style } = cleanedOf(room) ? room : rooms[at];
+      rooms[at] = { ...rooms[at], mode, style, shots: [...room.shots, ...rooms[at].shots], chosen: room.chosen };
     } else {
       const name = isAutoName(room.name) ? autoName(rooms.map((r) => r.name)) : room.name;
       rooms.push({ ...room, name });
