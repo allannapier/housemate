@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { loadPhoto } from "@/lib/photos";
+import { showPhoto } from "@/lib/photos";
 import type { Box, HouseRecord } from "@/lib/types";
 import Icon from "./Icon";
 
-/** The URL for a record's picture: bundled artwork, or the photo saved on this device. */
+/** The URL for a record's picture: bundled artwork, or the saved photo. */
 export function usePhotoUrl(record?: Pick<HouseRecord, "photoId" | "photoUrl">): string | undefined {
   const id = record?.photoId;
   const [loaded, setLoaded] = useState<{ id: string; url?: string }>();
@@ -13,7 +13,7 @@ export function usePhotoUrl(record?: Pick<HouseRecord, "photoId" | "photoUrl">):
   useEffect(() => {
     if (!id) return;
     let live = true;
-    loadPhoto(id)
+    showPhoto(id)
       .then((url) => live && setLoaded({ id, url }))
       .catch(() => {});
     return () => {

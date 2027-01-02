@@ -4,5 +4,10 @@ import HousemateApp from "./HousemateApp";
 
 export default async function Page() {
   const session = await readSession((await cookies()).get(SESSION_COOKIE)?.value);
-  return <HousemateApp signedIn={!!session} demoId={session?.kind === "demo" ? session.id : undefined} />;
+  return (
+    <HousemateApp
+      email={session?.kind === "google" ? session.email.toLowerCase() : undefined}
+      demoId={session?.kind === "demo" ? session.id : undefined}
+    />
+  );
 }

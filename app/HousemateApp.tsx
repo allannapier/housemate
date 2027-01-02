@@ -3,48 +3,30 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { exampleHome } from "@/lib/exampleHome";
-import { addRecords, DEFAULT_ROOMS, emptyHome, markDone, roomFrom, today, tourRecords, upgradeV1 } from "@/lib/home";
+import { addRecords, DEFAULT_ROOMS, emptyHome, markDone, roomFrom, today, tourRecords } from "@/lib/home";
 import { mergeCloseup, needsCloseup } from "@/lib/analysis";
 import type { Capture } from "@/lib/live"; // types only: the tour's code loads on tap
-import { choosePhotoStore, closerLook, deletePhoto, readPhoto, savePhoto, type Photo } from "@/lib/photos";
-import { uid, type AnalyseResult, type AskResult, type CloseupResult, type Home, type HouseRecord } from "@/lib/types";
+import { forgetOffline } from "@/lib/offline";
+import { closerLook, deletePhoto, readPhoto, savePhoto, type Photo } from "@/lib/photos";
+import { uid, type AnalyseResult, type AskResult, type CloseupResult, type HouseRecord } from "@/lib/types";
+import { savedNote, useHome } from "@/lib/useHome";
 import AddPhoto from "./components/AddPhoto";
 import CheckSave, { type Draft } from "./components/CheckSave";
 import Device from "./components/Device";
 import FirstVisit from "./components/FirstVisit";
 import HomeScreen, { type Asked } from "./components/HomeScreen";
+import Logo from "./components/Logo";
 import Reminders from "./components/Reminders";
 import { usePhotoUrl } from "./components/Photo";
 
 // Loaded only when someone taps "Tour my home".
 const Tour = dynamic(() => import("./components/Tour"), { ssr: false });
 
-const STORAGE_KEY = "housemate-home-v2";
-const OLD_STORAGE_KEY = "housemate-profile-v1";
-/** A demo's home stays in this tab, apart from the real one. Also cleared by the sign-in page. */
-const DEMO_STORAGE_KEY = "housemate-demo";
-
 type View =
   | { name: "home" | "add" | "check" | "reminders" }
   /** `live` marks the entry added by Start, which is removed when the tour ends. */
   | { name: "tour"; live?: boolean }
   | { name: "device"; id: string };
-
-function storedHome(demoId?: string): Home {
-  try {
-    if (demoId) {
-      const demo = JSON.parse(sessionStorage.getItem(DEMO_STORAGE_KEY) ?? "null");
-      return demo?.id === demoId ? (demo.home as Home) : emptyHome();
-    }
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved) as Home;
-    const old = localStorage.getItem(OLD_STORAGE_KEY);
-    if (old) return upgradeV1(JSON.parse(old));
-  } catch {
-    /* unreadable: start fresh */
-  }
-  return emptyHome();
-}
 
 async function post<T>(url: string, body: unknown, fallback: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
@@ -59,14 +41,14 @@ async function post<T>(url: string, body: unknown, fallback: string, signal?: Ab
 }
 
 interface Props {
-  /** False only under `next dev` with sign-in not set up. */
-  signedIn: boolean;
+  /** The signed-in account. Not set in a demo, or under `next dev` with sign-in not set up. */
+  email?: string;
   /** Set in a demo. */
   demoId?: string;
 }
 
-export default function App({ signedIn, demoId }: Props) {
-  const [home, setHome] = useState<Home | null>(null);
+export default function App({ email, demoId }: Props) {
+  const { home, setHome, saved, waiting } = useHome(email, demoId);
   const [view, setView] = useState<View>({ name: "home" });
   const depth = useRef(0);
 
@@ -104,10 +86,6 @@ export default function App({ signedIn, demoId }: Props) {
   const draftPhotoUrl = usePhotoUrl(draft && !draft.isNew ? draft.record : undefined);
 
   useEffect(() => {
-    // localStorage only exists in the browser, so load after the first render.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    choosePhotoStore(!!demoId);
-    setHome(storedHome(demoId));
     // Keep the phone's back button working between screens.
     const onPop = (e: PopStateEvent) => {
       depth.current = e.state?.depth ?? 0;
@@ -124,17 +102,7 @@ export default function App({ signedIn, demoId }: Props) {
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [demoId]);
-
-  useEffect(() => {
-    if (!home) return;
-    try {
-      if (demoId) sessionStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify({ id: demoId, home }));
-      else localStorage.setItem(STORAGE_KEY, JSON.stringify(home));
-    } catch {
-      /* storage unavailable */
-    }
-  }, [home, demoId]);
+  }, []);
 
   // Braces matter: newer browsers return a promise from scrollTo, which React would treat as a cleanup.
   useEffect(() => {
@@ -372,8 +340,8 @@ export default function App({ signedIn, demoId }: Props) {
 
   const onMarkDone = (id: string) => setHome((h) => h && { ...h, reminders: markDone(h.reminders, id) });
 
-  const account = signedIn && (
-    <form method="post" action="/auth/signout">
+  const account = !!(email || demoId) && (
+    <form method="post" action="/auth/signout" onSubmit={forgetOffline}>
       <button className="textbtn">{demoId ? "Leave demo" : "Sign out"}</button>
     </form>
   );
@@ -392,6 +360,7 @@ export default function App({ signedIn, demoId }: Props) {
           note={note}
           reading={reading}
           error={error}
+          kept={demoId ? "kept only in this tab" : email ? "saved to your account" : "saved only on this phone"}
           onRoom={setRoom}
           onNote={setNote}
           onCancel={goHome}
@@ -469,6 +438,18 @@ export default function App({ signedIn, demoId }: Props) {
       }
     }
     if (!home.records.length && !home.reminders.length) {
+      // A new device: don't offer the first-visit screen to someone whose home is on its way.
+      if (saved === "loading") {
+        return (
+          <div className="screen">
+            <header className="bar">
+              <Logo />
+              <div className="actions">{account}</div>
+            </header>
+            <p className="muted welcome" role="status">Loading your home…</p>
+          </div>
+        );
+      }
       return (
         <FirstVisit account={account} onAdd={pickPhoto} onTour={startTour} onExample={() => setHome(exampleHome())} />
       );
@@ -476,7 +457,7 @@ export default function App({ signedIn, demoId }: Props) {
     return (
       <HomeScreen
         home={home}
-        demo={!!demoId}
+        savedNote={savedNote(saved, waiting, !!demoId)}
         account={account}
         query={query}
         asked={asked}

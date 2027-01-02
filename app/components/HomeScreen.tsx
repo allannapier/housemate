@@ -19,7 +19,8 @@ export interface Asked {
 
 interface Props {
   home: Home;
-  demo: boolean;
+  /** Where the home is kept. */
+  savedNote: string;
   /** Sign out, or leave the demo. */
   account: React.ReactNode;
   query: string;
@@ -125,11 +126,7 @@ export default function HomeScreen(p: Props) {
             <div>
               <h1>{p.home.example ? "Example home" : "Your home"}</h1>
               <p className="muted small">
-                {p.home.example
-                  ? "A made-up house to try. Your first photo replaces it."
-                  : p.demo
-                    ? "A demo home, kept only in this tab."
-                    : "Saved only on this phone."}
+                {p.home.example ? "A made-up house to try. Your first photo replaces it." : p.savedNote}
               </p>
             </div>
             <button className="btn sec toptour" onClick={p.onTour}>

@@ -10,6 +10,8 @@ interface Props {
   note: string;
   reading: false | "first" | "closer";
   error: string | null;
+  /** Where the photo will be kept. */
+  kept: string;
   onRoom: (room: string) => void;
   onNote: (note: string) => void;
   onCancel: () => void;
@@ -93,7 +95,7 @@ export default function AddPhoto(p: Props) {
             onChange={(e) => p.onNote(e.target.value)}
           />
         </div>
-        <p className="muted small">Gemini reads the photo. It’s saved only on this phone.</p>
+        <p className="muted small">Gemini reads the photo. It’s {p.kept}.</p>
         {p.error && <p className="error" role="alert">{p.error}</p>}
       </main>
       <footer className="dock">

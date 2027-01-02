@@ -1,4 +1,7 @@
-/** Photos stay on this device: IndexedDB holds them because localStorage is too small. */
+/**
+ * Photos are kept on this device in IndexedDB, because localStorage is too small. A signed-in
+ * home's are saved online as well (lib/cloud.ts).
+ */
 
 import type { Box } from "./types";
 
@@ -116,3 +119,25 @@ function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => 
 export const savePhoto = (id: string, url: string) => withStore("readwrite", (s) => s.put(url, id));
 export const loadPhoto = (id: string) => withStore<string | undefined>("readonly", (s) => s.get(id));
 export const deletePhoto = (id: string) => withStore("readwrite", (s) => s.delete(id));
+
+type Download = (id: string) => Promise<string>;
+let download: Download | undefined;
+const downloading = new Map<string, Promise<string | undefined>>();
+
+/** Where to get a photo this device doesn't have. Only a signed-in home has somewhere. */
+export function setPhotoSource(source?: Download) {
+  download = source;
+}
+
+/** A photo from this device, or from the saved home if it was taken on another one. */
+export function showPhoto(id: string): Promise<string | undefined> {
+  let wanted = downloading.get(id);
+  if (!wanted) {
+    wanted = loadPhoto(id)
+      .catch(() => undefined)
+      .then((url) => url ?? download?.(id))
+      .finally(() => downloading.delete(id));
+    downloading.set(id, wanted);
+  }
+  return wanted;
+}
