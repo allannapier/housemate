@@ -69,6 +69,7 @@ test("shop results have the cheapest shop that pays commission, and nothing unus
         listed("b", [offer("x.example", 10, { url: "javascript:alert(1)" })]),
         listed("c", [offer("x.example", 10)], "http://cdn.example/plain.jpg"),
         listed("d", []),
+        listed("e", [offer("x.example", 0, { price: { amount: 25, currency: "GBP" } })]),
       ],
     })
   );
@@ -76,9 +77,10 @@ test("shop results have the cheapest shop that pays commission, and nothing unus
   const { products } = await res.json();
   assert.deepEqual(
     products.map((p: { id: string }) => p.id),
-    ["a", "c"] // c's main picture isn't https, so its other one is used
+    ["a", "c", "e"] // c's main picture isn't https, so its other one is used
   );
   assert.equal(products[1].image, "https://cdn.example/room.jpg");
+  assert.equal(products[2].price, 25);
   const { signature, ...first } = products[0];
   assert.deepEqual(first, {
     id: "a",

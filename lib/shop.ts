@@ -23,7 +23,8 @@ export const shopCountry = (from: string | null) => (from && COUNTRIES.includes(
 interface Offer {
   url?: string;
   domain?: string;
-  price?: { price?: number; currency?: string };
+  /** The API's schema calls the figure `price`; some of its examples say `amount`. */
+  price?: { price?: number; amount?: number; currency?: string };
   availability?: string;
   max_commission_rate?: number;
 }
@@ -36,22 +37,24 @@ interface Listed {
 
 const https = (url: unknown): url is string => typeof url === "string" && url.startsWith("https://") && URL.canParse(url);
 
+const costOf = (o: Offer) => o.price?.price ?? o.price?.amount;
+
 /** One card: its picture and the cheapest shop that pays, or the cheapest if none does. */
 function toProduct(listed: Listed): Product | null {
   const images = [...(listed.images ?? [])].sort((a, b) => Number(!!b.is_main_image) - Number(!!a.is_main_image));
   // The cut-out without a background first: it is the better picture of the thing alone.
   const image = images.flatMap((i) => [i.cleaned_url, i.url]).find(https);
   const offers = (listed.offers ?? []).filter(
-    (o) => https(o.url) && typeof o.price?.price === "number" && o.price.currency && o.availability !== "OutOfStock"
+    (o) => https(o.url) && typeof costOf(o) === "number" && o.price?.currency && o.availability !== "OutOfStock"
   );
   const pays = (o: Offer) => ((o.max_commission_rate ?? 0) > 0 ? 0 : 1);
-  const [offer] = offers.sort((a, b) => pays(a) - pays(b) || a.price!.price! - b.price!.price!);
+  const [offer] = offers.sort((a, b) => pays(a) - pays(b) || costOf(a)! - costOf(b)!);
   if (!listed.id || !listed.title || !image || !offer) return null;
   return {
     id: listed.id,
     title: listed.title.slice(0, 140),
     image,
-    price: offer.price!.price!,
+    price: costOf(offer)!,
     currency: offer.price!.currency!,
     shop: (offer.domain ?? new URL(offer.url!).hostname).replace(/^www\./, ""),
     url: offer.url!,
