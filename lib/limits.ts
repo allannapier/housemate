@@ -8,7 +8,8 @@
  * ALL_DEMOS_DAILY_LIMIT      all demos together, as every tap on Demo starts a new one
  * HOME_DAILY_LIMIT           one signed-in home
  *
- * Making a picture costs far more than anything else, so cleaning has caps of its own:
+ * Making a picture costs far more than anything else, so pictures have caps of their own (the
+ * names still say cleans, which is what the first pictures were):
  * VISITOR_DAILY_CLEANS, ALL_VISITORS_DAILY_CLEANS, DEMO_DAILY_CLEANS,
  * ALL_DEMOS_DAILY_CLEANS and HOME_DAILY_CLEANS.
  *
@@ -54,7 +55,7 @@ export type Use = "gemini" | "clean" | "shop";
 /** Each use's counts: how they are filed and called, and the setting names and caps. */
 const USES = {
   gemini: { of: "", what: "", ends: "LIMIT", one: 60, all: 300, home: 200, demo: 30, demos: 300 },
-  clean: { of: "clean:", what: "photo cleaning ", ends: "CLEANS", one: 30, all: 150, home: 100, demo: 15, demos: 150 },
+  clean: { of: "clean:", what: "picture ", ends: "CLEANS", one: 30, all: 150, home: 100, demo: 15, demos: 150 },
   shop: { of: "shop:", what: "shop search ", ends: "SEARCHES", one: 20, all: 100, home: 100, demo: 15, demos: 100 },
 };
 

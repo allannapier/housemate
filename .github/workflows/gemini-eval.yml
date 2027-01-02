@@ -1,4 +1,4 @@
-# Runs the synthetic test photos through real Gemini, one model at a time.
+# Checks against real Gemini: a spoken change, and which image models the key has.
 # Uses the dev server, which is open without sign-in; a built site is not.
 # Needs the GEMINI_API_KEY repository secret; without it the job only says so.
 name: Gemini eval
@@ -12,44 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  eval:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        model: [gemini-3.5-flash-lite, gemini-3.5-flash]
-    env:
-      HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
-    steps:
-      - if: env.HAS_KEY != 'true'
-        run: echo "::notice::Skipped. Add the GEMINI_API_KEY repository secret to run the eval."
-      - if: env.HAS_KEY == 'true'
-        uses: actions/checkout@v4
-      - if: env.HAS_KEY == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - if: env.HAS_KEY == 'true'
-        run: npm ci
-      - name: Score the test photos
-        if: env.HAS_KEY == 'true'
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ matrix.model }}
-        run: |
-          npm run dev > server.log 2>&1 &
-          timeout 60 sh -c 'until curl -sf http://localhost:3000 > /dev/null; do sleep 1; done'
-          status=0
-          node eval/run.mjs http://localhost:3000 || status=$?
-          echo "--- server log"
-          cat server.log
-          exit $status
-
-  # "This is the boiler", then "no, that's in the garage", spoken to the live model,
-  # through the tour's own token route.
+  # "Paint the cupboard navy", then "now make it white", spoken to the live model,
+  # through the app's own token route.
   # Run by hand, it fails without the key instead of passing as skipped.
   live:
     runs-on: ubuntu-latest
@@ -76,7 +40,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y espeak-ng
       - if: env.HAS_KEY == 'true'
         run: npm ci
-      - name: Add something by voice, then correct it
+      - name: Ask for a change by voice, then another
         if: env.HAS_KEY == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -89,9 +53,9 @@ jobs:
           cat server.log
           exit $status
 
-  # Which image models the key has, and what they make of a made-up messy room. The
+  # Which image models the key has, and what they make of a made-up room. The
   # pictures are uploaded with the run. Each picture costs money, so it is only run by hand.
-  clean:
+  picture:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -102,18 +66,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Clean a messy room
+      - name: Change a made-up room
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           if [ -z "$GEMINI_API_KEY" ]; then
-            echo "::error::Add the GEMINI_API_KEY repository secret to run the cleaning check."
+            echo "::error::Add the GEMINI_API_KEY repository secret to run the picture check."
             exit 1
           fi
-          node --import tsx eval/clean.mjs eval/out
+          node --import tsx eval/picture.mjs eval/out
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: cleaned-room
+          name: changed-room
           path: eval/out
           if-no-files-found: ignore

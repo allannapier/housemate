@@ -1,53 +1,24 @@
 import { expect, test, type Page } from "@playwright/test";
 import { AUTH } from "./auth.env";
-import { openRecords } from "./records";
+import { box, model, mockGemini, subtitle, upload } from "./helpers";
 
 const demoLink = `/?demo=${AUTH.DEMO_KEY}`;
 
-const REAL_HOME = JSON.stringify({
-  example: false,
-  records: [{ id: "a", kind: "appliance", name: "Real boiler", room: "Kitchen", location: "Kitchen", items: [] }],
-  reminders: [],
-});
+const REAL = JSON.stringify([{ id: "a", name: "Real kitchen", photo: { id: "x", url: "/example/original.svg" }, versions: [], shown: "" }]);
 
 const google = (page: Page) => page.getByRole("button", { name: "Sign in with Google" });
 const demo = (page: Page) => page.getByRole("button", { name: "Demo", exact: true });
-const firstVisit = (page: Page) => expect(page.getByRole("button", { name: "Film my home" })).toBeVisible();
-
-/** Add one thing by photo, with the reading stubbed. */
-async function addBoiler(page: Page) {
-  await page.route("**/api/analyse", (route) =>
-    route.fulfill({
-      json: {
-        demo: false, kind: "appliance", name: "Demo boiler", location: "Kitchen", confidence: "high",
-        readings: [], details: [], steps: [], items: [], others: [], issues: [], reminders: [],
-      },
-    })
-  );
-  const url = await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 200;
-    return canvas.toDataURL("image/jpeg");
-  });
-  await page.locator('input[type="file"]').setInputFiles({
-    name: "boiler.jpg",
-    mimeType: "image/jpeg",
-    buffer: Buffer.from(url.split(",")[1], "base64"),
-  });
-  await page.getByRole("button", { name: "Read this photo" }).click();
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("heading", { name: "Your home" })).toBeVisible();
-}
+const atHome = (page: Page) => expect(page.getByRole("button", { name: "Talk it through" })).toBeVisible();
 
 test("signing out closes the site and its API", async ({ page }) => {
   await page.goto("/");
-  await firstVisit(page);
+  await atHome(page);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(google(page)).toBeVisible();
   await expect(demo(page)).toHaveCount(0);
   await page.reload();
   await expect(google(page)).toBeVisible();
-  expect((await page.request.post("/api/ask", { data: {} })).status()).toBe(401);
+  expect((await page.request.post("/api/remodel", { data: {} })).status()).toBe(401);
 });
 
 test.describe("without a session", () => {
@@ -69,27 +40,28 @@ test.describe("without a session", () => {
     expect(to.searchParams.get("redirect_uri")).toBe("http://localhost:3100/auth/google/callback");
   });
 
-  test("each tap on Demo starts an empty home and leaves the real one alone", async ({ page }) => {
+  test("each tap on Demo starts with no projects and leaves the real ones alone", async ({ page }) => {
+    await mockGemini(page);
     await page.goto(demoLink);
-    // A real home already on this device.
-    await page.evaluate((home) => localStorage.setItem("housemate-home-v2", home), REAL_HOME);
+    // A real project already on this device.
+    await page.evaluate((real) => localStorage.setItem("showhome-projects", real), REAL);
     await demo(page).click();
-    await firstVisit(page);
-    await openRecords(page);
-    await expect(page.getByRole("button", { name: "See an example home" })).toBeVisible();
-    await expect(page.getByText("Real boiler")).toHaveCount(0);
+    await atHome(page);
+    await expect(page.getByText("Real kitchen")).toHaveCount(0);
 
-    await addBoiler(page);
-    await expect(page.getByText("A demo home, kept only in this tab.")).toBeVisible();
+    await upload(page);
+    await box(page).fill("New wheels");
+    await model(page);
+    await expect(subtitle(page)).toHaveText("Version 1 of 1");
     await page.reload();
-    await expect(page.getByRole("img", { name: "Demo boiler" })).toHaveAttribute("src", /^data:image/);
+    await expect(page.getByRole("img", { name: "My car after" })).toHaveAttribute("src", /^data:image/);
 
+    await page.getByRole("button", { name: "Back to projects" }).click();
     await page.getByRole("button", { name: "Leave demo" }).click();
     await demo(page).click();
-    await firstVisit(page);
-    await openRecords(page);
-    await expect(page.getByRole("button", { name: "See an example home" })).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem("housemate-home-v2"))).toBe(REAL_HOME);
+    await atHome(page);
+    await expect(page.getByText("My car")).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("showhome-projects"))).toBe(REAL);
     // The last demo's photos are gone too.
     await expect
       .poll(() => page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name)))

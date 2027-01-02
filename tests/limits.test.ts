@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 import { NextRequest } from "next/server";
-import { POST as analyse } from "@/app/api/analyse/route";
-import { POST as ask } from "@/app/api/ask/route";
-import { POST as lookup } from "@/app/api/lookup/route";
+import { POST as look } from "@/app/api/look/route";
 import { POST as tourToken } from "@/app/api/tour/token/route";
 import { SESSION_COOKIE, signSession, type Session } from "@/lib/auth";
 import type { Database } from "@/lib/limits";
@@ -59,9 +57,7 @@ const demo = (id: string): Session => ({ kind: "demo", id, exp: exp() });
 const home = (email = "me@example.com"): Session => ({ kind: "google", email, exp: exp() });
 
 const ROUTES = {
-  photo: [analyse, { imageBase64: "abc", mimeType: "image/jpeg" }],
-  question: [ask, { question: "Where?", records: [] }],
-  lookup: [lookup, { name: "Boiler" }],
+  photo: [look, { imageBase64: "abc", mimeType: "image/jpeg" }],
   tour: [tourToken, {}],
 } as const;
 
@@ -83,8 +79,8 @@ async function photos(session: Session, count: number) {
   return statuses;
 }
 
-test("photos, questions, lookups and tours all count against one demo", async () => {
-  process.env.DEMO_DAILY_LIMIT = "4";
+test("photos and talking both count against one demo", async () => {
+  process.env.DEMO_DAILY_LIMIT = "2";
   for (const route of Object.keys(ROUTES) as (keyof typeof ROUTES)[]) {
     assert.notEqual((await send(route, demo("a"))).status, 429);
   }
@@ -106,13 +102,13 @@ test("the starting caps are 30 a demo, 300 for all demos and 200 a home", async 
 
   // Demos being used up does not touch the real home, which has its own count.
   assert.deepEqual(await photos(home(), 201), [...Array(200).fill(200), 429]);
-  assert.equal((await send("question", home("Me@Example.com"))).error, "You’ve reached today’s limit. Try again tomorrow.");
+  assert.equal((await send("tour", home("Me@Example.com"))).error, "You’ve reached today’s limit. Try again tomorrow.");
   assert.equal((await send("photo", home("friend@example.com"))).status, 200);
 });
 
 test("requests at once can't pass the cap", async () => {
   process.env.HOME_DAILY_LIMIT = "3";
-  const replies = await Promise.all(Array.from({ length: 10 }, () => send("question", home())));
+  const replies = await Promise.all(Array.from({ length: 10 }, () => send("photo", home())));
   assert.equal(replies.filter((r) => r.status === 200).length, 3);
   assert.equal(calls, 3);
 });
@@ -135,8 +131,6 @@ test("counts start again the next day", async (t) => {
 test("requests that never reach Gemini aren't counted", async () => {
   process.env.HOME_DAILY_LIMIT = "1";
   assert.equal((await send("photo", home(), {})).status, 400);
-  assert.equal((await send("question", home(), {})).status, 400);
-  assert.equal((await send("lookup", home(), {})).status, 400);
   assert.deepEqual(await photos(home(), 2), [200, 429]);
 });
 

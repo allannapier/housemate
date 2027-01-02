@@ -1,10 +1,7 @@
 /**
  * Keeps identifiers we have no use for (serials, account and document numbers,
- * addresses) out of what gets saved, even if the model transcribes them.
+ * addresses) out of what gets sent or saved, even if the model transcribes them.
  */
-
-const SENSITIVE_LABEL =
-  /\b(serial|s\/n|account|mpan|mprn|address|post ?code|sort code|card number|national insurance|nhs|(meter|document|passport|licen[cs]e|policy|reference|customer) ?(no|number|id)\b)/i;
 
 const PATTERNS = [
   // "Serial No: 7716-150…", "S/N AB1234", "MPAN 12000…"
@@ -25,8 +22,3 @@ function scrub(text: string, patterns: RegExp[]): string {
 }
 
 export const redact = (text: string) => scrub(text, PATTERNS);
-
-/** For things in a drawer, long numbers are document numbers, not something to remember. */
-export const redactItem = (text: string) => scrub(text, [/\b[A-Z]{0,3}\d{8,}\b/g, ...PATTERNS]);
-
-export const sensitiveLabel = (label: string) => SENSITIVE_LABEL.test(label);

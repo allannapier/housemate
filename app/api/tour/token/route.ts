@@ -29,7 +29,7 @@ async function withinLimit(req: NextRequest): Promise<boolean> {
   }
 }
 
-/** A short-lived token for one live tour. The API key itself stays here. */
+/** A short-lived token for one live session. The API key itself stays here. */
 export async function POST(req: NextRequest) {
   if (!fromOwnPage(req)) {
     return NextResponse.json({ error: "Not allowed" }, { status: 403 });
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
   }
   if (!geminiConfigured()) {
-    return NextResponse.json({ error: "The tour needs a Gemini key." }, { status: 503 });
+    return NextResponse.json({ error: "Talking it through needs a Gemini key." }, { status: 503 });
   }
 
   const refused = await overLimit(req);
@@ -49,8 +49,8 @@ export async function POST(req: NextRequest) {
     const token = await geminiLiveToken(sessionSetup(model));
     return NextResponse.json({ token, model }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
-    console.error("tour token failed", err);
-    const { error, status } = geminiFailure(err, "Couldn’t start the tour. Please try again.");
+    console.error("live token failed", err);
+    const { error, status } = geminiFailure(err, "Couldn’t start listening. Please try again.");
     return NextResponse.json({ error }, { status });
   }
 }

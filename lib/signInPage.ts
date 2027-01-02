@@ -47,7 +47,7 @@ export function signInPage(demoKey: string | null, error: string | null): string
 <body>
 <main>
 <h1>Showhome</h1>
-<p>Film it as it is. Show it at its best.</p>
+<p>See it changed before you change it.</p>
 <form method="get" action="/auth/google">${google}<button class="google">${G}Sign in with Google</button></form>
 ${demo}
 ${message ? `<p role="alert">${message}</p>` : ""}

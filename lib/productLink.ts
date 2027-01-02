@@ -1,6 +1,6 @@
 /** A product the owner has a link to, and a product's picture from our server. Browser only. */
 import { itemPhoto } from "./photos";
-import type { Product } from "./shoot";
+import type { Product } from "./projects";
 
 /** A product with our server's permission to fetch its picture. */
 export type Listing = Product & { signature: string };

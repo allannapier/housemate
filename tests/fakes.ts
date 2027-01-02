@@ -1,6 +1,5 @@
-/** Stand-ins for the Worker's D1 and R2 bindings, shared with the browser tests. */
+/** A stand-in for the Worker's D1 binding. */
 import { DatabaseSync } from "node:sqlite";
-import type { Bucket } from "@/lib/homeStore";
 import type { Database } from "@/lib/limits";
 
 /** D1 is SQLite, so this runs the real statements, a batch being one transaction. */
@@ -19,25 +18,6 @@ export function d1(db = new DatabaseSync(":memory:")): Database {
         db.exec("ROLLBACK");
         throw err;
       }
-    },
-  };
-}
-
-export function r2(): Bucket & { keys: () => string[] } {
-  const objects = new Map<string, { value: ArrayBuffer; contentType?: string }>();
-  return {
-    keys: () => [...objects.keys()],
-    put: async (key, value, options) => {
-      objects.set(key, { value, contentType: options?.httpMetadata?.contentType });
-    },
-    get: async (key) => {
-      const found = objects.get(key);
-      return found
-        ? { arrayBuffer: async () => found.value, httpMetadata: { contentType: found.contentType } }
-        : null;
-    },
-    delete: async (keys) => {
-      for (const key of [keys].flat()) objects.delete(key);
     },
   };
 }

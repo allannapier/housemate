@@ -2,7 +2,7 @@
  * Shop results from Channel3 (https://channel3.ai/docs), whose buy links pay a commission.
  * Server only: the key never reaches the browser.
  */
-import type { Product } from "./shoot";
+import type { Product } from "./projects";
 
 const API = "https://api.trychannel3.com/v1";
 const COUNTRIES = "US GB AU CA IE DE AT FR BE IT ES NL SE FI PT CZ GR RO CH PL".split(" ");

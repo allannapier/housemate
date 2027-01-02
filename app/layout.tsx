@@ -2,12 +2,12 @@ import type { Metadata, Viewport } from "next";
 import { Nunito } from "next/font/google";
 import "./globals.css";
 
-const nunito = Nunito({ subsets: ["latin"], weight: ["400", "600", "700", "800"], variable: "--font-nunito" });
+const nunito = Nunito({ subsets: ["latin"], weight: ["600", "700", "800"], variable: "--font-nunito" });
 
 export const metadata: Metadata = {
-  title: "Showhome — film it as it is, show it at its best",
+  title: "Showhome — see it changed before you change it",
   description:
-    "Film your home. Showhome tidies each room with AI for a listing or room tour, and shows how a new sofa, paint or extension would look.",
+    "Take a photo of a room, the front of your house or your car, say what you would change, and see it before you do.",
 };
 
 export const viewport: Viewport = { themeColor: "#f4f6fb" };

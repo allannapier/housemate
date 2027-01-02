@@ -1,4 +1,4 @@
-/** The social video: a slow pan across each room, vertical, with its before wiped away. */
+/** The video to share: a slow vertical pan with the before wiped away to show the design. */
 import { cornerMark } from "./exportImage";
 
 export const REEL = { width: 1080, height: 1920, fps: 30 };
@@ -6,7 +6,7 @@ export const REEL = { width: 1080, height: 1920, fps: 30 };
 const HOLD = 1.1; // the before
 const WIPE = 0.8;
 const SHOW = 2.5; // the after
-const PLAIN = 3.2; // a room with no before
+const PLAIN = 3.2; // a picture with no before
 
 export interface Segment {
   start: number;
@@ -56,7 +56,7 @@ export interface Slide {
   /** Shown first, then wiped away. */
   before?: HTMLImageElement;
   after: HTMLImageElement;
-  /** "AI-staged" or "Example", or empty for a photo as taken. */
+  /** e.g. "Design idea". */
   mark: string;
 }
 

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, before, test } from "node:test";
 import { NextRequest } from "next/server";
-import { POST as analyse } from "@/app/api/analyse/route";
-import { POST as ask } from "@/app/api/ask/route";
-import { POST as lookup } from "@/app/api/lookup/route";
+import { POST as look } from "@/app/api/look/route";
 import { POST as tourToken } from "@/app/api/tour/token/route";
 import { SESSION_COOKIE, signSession } from "@/lib/auth";
 
@@ -26,148 +24,53 @@ before(async () => {
   cookie = `${SESSION_COOKIE}=${session}`;
 });
 
-const request = (url: string, body: unknown) =>
-  new NextRequest(`http://test${url}`, { method: "POST", body: JSON.stringify(body), headers: { cookie } });
+const request = (body: unknown, origin = "http://test") =>
+  new NextRequest("http://test/api/look", { method: "POST", body: JSON.stringify(body), headers: { cookie, origin } });
 
 /** Stand in for Gemini, replying with each response in turn, and record what was sent. */
-function gemini(...replies: (object | number)[]) {
+function gemini(...replies: (object | number | [number, string])[]) {
   process.env.GEMINI_API_KEY = "test-key";
   const sent: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
   globalThis.fetch = (async (_url: string, init: RequestInit) => {
     sent.push(JSON.parse(init.body as string));
     const reply = replies.shift()!;
     if (typeof reply === "number") return new Response("nope", { status: reply });
+    if (Array.isArray(reply)) return new Response(reply[1], { status: reply[0] });
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] });
   }) as typeof fetch;
   return sent;
 }
 
 const image = { imageBase64: "abc", mimeType: "image/jpeg" };
+const car = { name: "My car", what: "a car", ideas: ["Change the paint", "New wheels", "Add a roof box", "Tint the windows", "Lower it", "Extra"] };
 
-test("analyse asks for structured output", async () => {
-  const sent = gemini({ kind: "appliance", name: "Boiler" });
-  const res = await analyse(request("/api/analyse", image));
-  const body = await res.json();
-  assert.equal(body.demo, false);
-  assert.equal(body.name, "Boiler");
-  assert.ok(sent[0].generationConfig.responseJsonSchema.properties.readings);
-  assert.equal(sent[0].generationConfig.temperature, 0.2);
+test("a photo is named, with changes to suggest", async () => {
+  const sent = gemini(car);
+  const res = await look(request(image));
+  assert.deepEqual(await res.json(), { ...car, ideas: car.ideas.slice(0, 5) });
+  assert.deepEqual(sent[0].contents[0].parts[1].inline_data, { mime_type: "image/jpeg", data: "abc" });
+  assert.equal(sent[0].generationConfig.responseMimeType, "application/json");
 });
 
-test("a rejected schema falls back to asking in the prompt", async () => {
-  const sent = gemini(400, { kind: "place", name: "Drawer" });
-  const res = await analyse(request("/api/analyse", image));
-  assert.equal((await res.json()).name, "Drawer");
+test("a rejected schema falls back to asking in the prompt", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const sent = gemini(400, car);
+  assert.equal((await look(request(image))).status, 200);
   assert.equal(sent[1].generationConfig.responseJsonSchema, undefined);
   assert.match(sent[1].contents[0].parts.at(-1).text, /JSON Schema/);
 });
 
-test("the closeup mode only reads the label", async () => {
-  const sent = gemini({ model: "Series 4", confidence: "high", name: "ignored" });
-  const res = await analyse(request("/api/analyse", { ...image, mode: "closeup", subject: "Washer" }));
-  const body = await res.json();
-  assert.equal(body.model, "Series 4");
-  assert.equal(body.name, undefined);
-  assert.match(sent[0].contents[0].parts[0].text, /closer crop of a photo of a "Washer"/);
-});
-
-test("a quota error is explained", async () => {
-  gemini(429);
-  const res = await analyse(request("/api/analyse", image));
-  assert.equal(res.status, 429);
-  assert.match((await res.json()).error, /busy/);
-});
-
-test("ask sends item details, dates and issues but no picture data", async () => {
-  const sent = gemini({ title: "In the study", answer: "Blue folder.", urgency: "none", steps: [], sources: ["d"] });
-  const record = {
-    id: "d",
-    kind: "place",
-    name: "Drawer",
-    room: "Study",
-    location: "Study",
-    photoId: "secret-photo-id",
-    photographed: "2027-01-01",
-    issues: [{ title: "Damp", urgency: "monitor" }],
-    items: [{ id: "i", name: "Passports", detail: "blue folder, top", box: { x: 0, y: 0, w: 1, h: 1 } }],
-  };
-  const res = await ask(request("/api/ask", { question: "Where are the passports?", records: [record], reminders: [] }));
-  assert.deepEqual((await res.json()).sources, ["d"]);
-  const prompt = sent[0].contents[0].parts[0].text;
-  assert.match(prompt, /blue folder, top/);
-  assert.match(prompt, /2027-01-01/);
-  assert.match(prompt, /Damp/);
-  assert.doesNotMatch(prompt, /secret-photo-id|"box"/);
-});
-
-test("without a key both routes return labelled samples", async () => {
-  assert.equal((await (await analyse(request("/api/analyse", image))).json()).demo, true);
-  const res = await ask(request("/api/ask", { question: "leak", records: [] }));
-  assert.equal((await res.json()).demo, true);
-});
-
-const product = { name: "Wireless speaker", brand: "Acme", model: "", facts: ["Colour: black"], ...image };
-
-const searched = {
-  candidates: [
-    {
-      content: { parts: [{ text: "Likely the Acme One.\nManual: acme.example" }] },
-      groundingMetadata: {
-        searchEntryPoint: { renderedContent: "<div>suggestions</div>" },
-        groundingChunks: [
-          { web: { uri: "https://example.com/a", title: "acme.example" } },
-          { web: { uri: "javascript:alert(1)", title: "bad" } },
-        ],
-      },
-    },
-  ],
-};
-
-/** Stand in for Gemini, returning whole responses, and record which model got what. */
-function search(...replies: (object | number)[]) {
-  process.env.GEMINI_API_KEY = "test-key";
-  const sent: { url: string; body: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
-  globalThis.fetch = (async (url: string, init: RequestInit) => {
-    sent.push({ url, body: JSON.parse(init.body as string) });
-    const reply = replies.shift()!;
-    return typeof reply === "number" ? new Response("nope", { status: reply }) : Response.json(reply);
-  }) as typeof fetch;
-  return sent;
-}
-
-test("lookup searches Google with the photo and product, and returns the text as written", async () => {
-  const sent = search(searched);
-  const res = await lookup(request("/api/lookup", { ...product, room: "Study", location: "Desk" }));
-  const body = await res.json();
-  assert.equal(body.text, "Likely the Acme One.\nManual: acme.example");
-  assert.equal(body.searched, true);
-  assert.deepEqual(body.sources, [{ url: "https://example.com/a", title: "acme.example" }]);
-  assert.equal(body.suggestions, "<div>suggestions</div>");
-  assert.deepEqual(sent[0].body.tools, [{ google_search: {} }]);
-  assert.match(sent[0].body.contents[0].parts[0].text, /exact model is not known/);
-  assert.equal(sent[0].body.contents[0].parts[1].inline_data.data, "abc");
-  assert.doesNotMatch(JSON.stringify(sent[0].body), /Study|Desk/);
-});
-
-test("lookup falls back to a model with free search", async () => {
-  const sent = search(429, searched);
-  const res = await lookup(request("/api/lookup", product));
-  assert.equal(res.status, 200);
-  assert.match(sent[1].url, /gemini-2\.5-flash-lite/);
-});
-
-test("lookup says so when Gemini did not search", async () => {
-  search({ candidates: [{ content: { parts: [{ text: "From memory." }] } }] });
-  const body = await (await lookup(request("/api/lookup", product))).json();
-  assert.equal(body.searched, false);
-});
-
-test("lookup reports a quota error, and needs a key and a product", async () => {
-  search(429, 429);
-  assert.equal((await lookup(request("/api/lookup", product))).status, 429);
-  assert.equal((await lookup(request("/api/lookup", {}))).status, 400);
-  delete process.env.GEMINI_API_KEY;
-  assert.equal((await lookup(request("/api/lookup", product))).status, 503);
+test("looking refuses other sites and other files, explains a busy quota and needs a key", async (t) => {
+  t.mock.method(console, "error", () => {});
+  assert.equal((await look(request(image))).status, 503);
+  const sent = gemini(429);
+  assert.equal((await look(request(image, "https://evil.example"))).status, 403);
+  assert.equal((await look(request({ ...image, mimeType: "text/html" }))).status, 400);
+  assert.equal((await look(request({}))).status, 400);
+  assert.equal(sent.length, 0);
+  const busy = await look(request(image));
+  assert.equal(busy.status, 429);
+  assert.match((await busy.json()).error, /busy/);
 });
 
 const tourRequest = (origin?: string) =>
@@ -184,7 +87,7 @@ function tokens(status = 200) {
   return sent;
 }
 
-test("a tour token is single use, short lived and locked to the whole session", async () => {
+test("a live token is single use, short lived and locked to the whole session", async () => {
   const sent = tokens();
   const before = Date.now();
   const res = await tourToken(tourRequest("http://test"));
@@ -204,33 +107,19 @@ test("a tour token is single use, short lived and locked to the whole session", 
   assert.equal(fieldMask, undefined);
   assert.equal(setup.model, "models/gemini-4-live");
   assert.deepEqual(setup.generationConfig, { responseModalities: ["AUDIO"] }); // no thinking setting
-  assert.deepEqual(setup.outputAudioTranscription, {});
+  assert.deepEqual(setup.inputAudioTranscription, {});
   assert.deepEqual(setup.contextWindowCompression, { slidingWindow: {} });
-  assert.match(setup.systemInstruction.parts[0].text, /call save_item first/);
-  assert.match(setup.systemInstruction.parts[0].text, /Never record serial numbers/);
-  assert.match(setup.systemInstruction.parts[0].text, /Gas Safe/);
-  assert.match(setup.systemInstruction.parts[0].text, /call update_item first/);
-  assert.match(setup.systemInstruction.parts[0].text, /give both room and location/);
+  assert.match(setup.systemInstruction.parts[0].text, /call remodel_photo first/);
+  assert.match(setup.systemInstruction.parts[0].text, /Never use it to hide damage/);
   const declared = setup.tools[0].functionDeclarations;
   assert.deepEqual(
     declared.map((d: { name: string; behavior: string }) => [d.name, d.behavior]),
-    [
-      ["start_room", "BLOCKING"],
-      ["save_item", "BLOCKING"],
-      ["update_item", "BLOCKING"],
-      ["clean_photo", "BLOCKING"],
-      ["remodel_photo", "BLOCKING"],
-    ]
+    [["remodel_photo", "BLOCKING"]]
   );
-  assert.deepEqual(declared[1].parameters.properties.kind.enum, ["place", "appliance", "utility"]);
-  assert.deepEqual(declared[2].parameters.required, ["number"]);
-  assert.deepEqual(declared[3].parameters.required, ["request"]);
-  assert.deepEqual(declared[4].parameters.required, ["request"]);
-  assert.deepEqual(declared[3].parameters.properties.mode.enum, ["tidy", "staged"]);
-  assert.match(setup.systemInstruction.parts[0].text, /call clean_photo first/);
+  assert.deepEqual(declared[0].parameters.required, ["request"]);
 });
 
-test("the tour model can be changed", async () => {
+test("the live model can be changed", async () => {
   const sent = tokens();
   process.env.GEMINI_LIVE_MODEL = "gemini-live-1";
   try {
@@ -241,7 +130,7 @@ test("the tour model can be changed", async () => {
   assert.equal(sent[0].body.bidiGenerateContentSetup.model, "models/gemini-live-1");
 });
 
-test("tour tokens are refused to other sites", async () => {
+test("live tokens are refused to other sites", async () => {
   const sent = tokens();
   for (const origin of ["https://elsewhere.example", "null", undefined]) {
     assert.equal((await tourToken(tourRequest(origin))).status, 403);
@@ -249,7 +138,7 @@ test("tour tokens are refused to other sites", async () => {
   assert.equal(sent.length, 0);
 });
 
-test("the tour explains a missing key, a busy quota and other failures, without leaking", async () => {
+test("the live session explains a missing key, a busy quota and other failures, without leaking", async () => {
   assert.equal((await tourToken(tourRequest("http://test"))).status, 503);
   for (const [status, expected, message] of [[429, 429, /busy/], [400, 502, /try again/]] as const) {
     tokens(status);
@@ -304,7 +193,7 @@ test("other sites' requests don't use up a visitor's limit", async () => {
   assert.equal((await tourToken(visitor("1.1.1.1"))).status, 200);
 });
 
-test("a broken limiter doesn't stop the tour", async (t) => {
+test("a broken limiter doesn't stop the session", async (t) => {
   tokens();
   const logged = t.mock.method(console, "error", () => {});
   bind(() => Promise.reject(new Error("down")));
