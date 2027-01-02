@@ -21,7 +21,14 @@ Hackathon** (deadline 11 January 2027, 07:59 GMT).
 2. **Clean** — **Tidy** removes the mess; **Staged** also adds light styling
    (Bright & minimal, Cosy or Scandinavian). A slider compares before and after.
    Each result is kept, so only **Regenerate** costs another picture.
-3. **Share** — a **Listing pack** (photos in room order, and a title, description,
+3. **Remodel** — on any room, say what you would change: a new sofa, paint, a
+   floor, an extension. Changes build on each other and can be undone. For an exact
+   product, add a photo or screenshot of it (**Find it in shops** opens Google
+   Shopping); if you only name it, Gemini may look it up with Google image search,
+   and the search suggestions and sources are shown. Saying "put a grey sofa
+   there" on the tour does the same. Results are marked **Design idea**, kept apart
+   from the cleaned photos, and never go into the listing or social packs.
+4. **Share** — a **Listing pack** (photos in room order, and a title, description,
    amenities and bedrooms to copy) or a **Social pack** (a vertical video with a
    pan across each room and a before/after wipe, a caption, and 4:5 photos). The
    video is made in the browser, in real time, as MP4 or WebM.
@@ -144,8 +151,9 @@ Gemini is called from server-side route handlers, and in the tour directly from 
 | `POST /api/analyse` | Sends the photo, room and note to Gemini `generateContent` with a response schema and a checklist per kind of photo. Gets back transcribed readings, details, items with positions, issues and maintenance. If a label needs a closer look, the browser crops it from the full-size photo and asks once more (`mode: "closeup"`). |
 | `POST /api/lookup` | Only when you tap **Look it up online** on a product card. Sends that photo, make, model and what was read to Gemini with the **Google Search** tool: likely models, specs, manual, error codes, common faults and recalls. Shown as written, with sources and Google's search suggestions, and kept on the card only if you choose. |
 | `POST /api/clean` | Sends one room photo and the cleaning rules to a Gemini image model through the **Interactions API**, with `store: false`, and returns the edited photo. Nothing is kept on the server. Refused to other sites' pages. |
+| `POST /api/remodel` | Sends a room photo, the change asked for and up to three pictures of the item to a Gemini image model. With no item pictures it turns on Google Search (web and image), and retries without it if the key refuses. `store: false`; counts against the cleaning cap. |
 | `POST /api/listing` | Sends room names, appliance names and your note to Gemini and gets listing copy back with a response schema. Nothing from drawers or documents, and no stopcock or key locations. |
-| `POST /api/tour/token` | Only for filming. Creates a single-use token, good for 10 minutes, with the model, instructions and the `start_room`, `save_item`, `update_item` and `clean_photo` functions locked into it. The browser uses it to connect to the Gemini **Live API**, sending the microphone and one camera frame a second, and plays the spoken replies. Refused to other sites' pages, and limited to 5 a minute for each visitor. |
+| `POST /api/tour/token` | Only for filming. Creates a single-use token, good for 10 minutes, with the model, instructions and the `start_room`, `save_item`, `update_item`, `clean_photo` and `remodel_photo` functions locked into it. The browser uses it to connect to the Gemini **Live API**, sending the microphone and one camera frame a second, and plays the spoken replies. Refused to other sites' pages, and limited to 5 a minute for each visitor. |
 | `POST /api/ask` | Sends the question and the house details (no photos) to Gemini, which answers from them with steps, urgency, when to call a professional, a cost estimate and the records it used. |
 
 - The API key is read from `GEMINI_API_KEY` **server-side only** and sent as the
@@ -174,8 +182,10 @@ homes (see [Saved homes](#saved-homes)).
 
 ### What goes to Google
 
-Cleaning sends the chosen photo of that room to Google (asking for it on the tour
-sends a still straight away, before anything is saved). Writing a listing sends
+Cleaning sends the chosen photo of that room to Google, and remodelling sends the
+photo, what you typed and any item pictures (asking for either on the tour sends a
+still straight away, before anything is saved). A remodel without item pictures may
+send a Google search. Writing a listing sends
 room and appliance names and your note. Nothing else about the rooms leaves the
 device.
 
@@ -254,8 +264,9 @@ To check the tour's live session (needs `espeak-ng` to make the spoken clips):
 node --import tsx eval/live.mjs http://localhost:3000
 ```
 
-To see which image models a key has, and what they make of a made-up messy
-kitchen (costs a few pictures; results go to `eval/out/`):
+To see which image models a key has, what they make of a made-up messy
+kitchen, and whether a remodel with image search works (costs a few pictures;
+results go to `eval/out/`):
 
 ```bash
 GEMINI_API_KEY=... node --import tsx eval/clean.mjs

@@ -23,6 +23,7 @@ import { ROOM_NAMES } from "@/lib/shoot";
 import { isCleaning, type TourClean } from "@/lib/useTourCleans";
 import BeforeAfter from "./showhome/BeforeAfter";
 import GeminiNote from "./GeminiNote";
+import Sources from "./Sources";
 import Icon from "./Icon";
 
 const TOUR_LIMIT = 9 * 60_000;
@@ -212,7 +213,7 @@ function openSession(video: HTMLVideoElement, on: Events) {
     if (message.calls.length) {
       const still = [...frames].sort((a, b) => b.score - a.score)[0]?.url;
       // A fresh full-size photo, not a frame from a few seconds ago.
-      const asked = message.calls.some((c) => c.name === "clean_photo") && video.videoWidth;
+      const asked = message.calls.some((c) => c.name === "clean_photo" || c.name === "remodel_photo") && video.videoWidth;
       const done = runCalls(log, message.calls, still, asked ? fullStill() : undefined);
       changeLog(done.log);
       on.things(log.things);
@@ -426,7 +427,9 @@ export default function Tour(props: Props) {
   const latestClean = cleans[cleans.length - 1];
   const cleanFor = (r: Filmed) => cleans.find((c) => c.still === r.urls[r.chosen]);
   // Saving waits, so that a picture on its way isn't lost.
-  const cleaning = cleans.some((c) => isCleaning(c) && rooms.some((r) => r.urls.includes(c.still)));
+  const pending = cleans.filter((c) => isCleaning(c) && rooms.some((r) => r.urls.includes(c.still)));
+  const cleaning = !!pending.length;
+  const drawing = pending.some((c) => c.mode === "design");
   const change = (number: number, patch: Partial<Capture>) =>
     onThings(things.map((t) => (t.number === number ? { ...t, ...patch } : t)));
 
@@ -446,8 +449,11 @@ export default function Tour(props: Props) {
           {latestClean && (
             <p className="filming" role="status">
               {isCleaning(latestClean)
-                ? `Cleaning your photo of ${latestClean.room}…`
-                : latestClean.error || `Cleaned ${latestClean.room}. End the tour to see it.`}
+                ? latestClean.mode === "design"
+                  ? `Drawing your idea for ${latestClean.room}…`
+                  : `Cleaning your photo of ${latestClean.room}…`
+                : latestClean.error ||
+                  `${latestClean.mode === "design" ? "Your idea is ready for" : "Cleaned"} ${latestClean.room}. End the tour to see it.`}
             </p>
           )}
           <SavedList things={things} />
@@ -472,7 +478,7 @@ export default function Tour(props: Props) {
             {why && <p className="error" role="alert">{why}</p>}
             {!review ? (
               <>
-                <p>Walk room to room. Talking is optional: “this is the kitchen”, or “clear the table”.</p>
+                <p>Walk room to room. Talking is optional: “this is the kitchen”, “clear the table” or “try a blue sofa there”.</p>
                 <p className="muted">
                   Your camera and voice go to Google while you film. Room photos stay on this phone until you clean them.
                 </p>
@@ -586,7 +592,7 @@ export default function Tour(props: Props) {
                 disabled={saving || cleaning || things.some((t) => !t.name.trim()) || rooms.some((r) => !r.name.trim())}
               >
                 <Icon name="check" />
-                {cleaning ? "Cleaning…" : "Save all"}
+                {cleaning ? (drawing ? "Drawing…" : "Cleaning…") : "Save all"}
               </button>
             ) : (
               <button className="btn" onClick={start}>{review ? "Start again" : "Start"}</button>
@@ -600,7 +606,15 @@ export default function Tour(props: Props) {
 
 /** A filmed photo, with the cleaned one beside it if it was asked for. */
 function RoomPhoto({ name, url, clean }: { name: string; url: string; clean?: TourClean }) {
-  if (clean?.after) return <BeforeAfter before={url} after={clean.after} name={name} mark="AI-staged" />;
+  const design = clean?.mode === "design";
+  if (clean?.after) {
+    return (
+      <>
+        <BeforeAfter before={url} after={clean.after} name={name} mark={design ? "Design idea" : "AI-staged"} />
+        {clean.found && <Sources {...clean.found} />}
+      </>
+    );
+  }
   return (
     <>
       <div className="stage">
@@ -611,7 +625,7 @@ function RoomPhoto({ name, url, clean }: { name: string; url: string; clean?: To
         {clean && isCleaning(clean) && (
           <div className="reading" role="status">
             <span className="spinner" />
-            Gemini is cleaning this room…
+            {design ? "Gemini is drawing your idea…" : "Gemini is cleaning this room…"}
           </div>
         )}
       </div>

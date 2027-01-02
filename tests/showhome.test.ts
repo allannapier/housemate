@@ -4,6 +4,7 @@ import { afterEach, before, test } from "node:test";
 import { NextRequest } from "next/server";
 import { POST as clean } from "@/app/api/clean/route";
 import { POST as listing } from "@/app/api/listing/route";
+import { POST as remodel } from "@/app/api/remodel/route";
 import { SESSION_COOKIE, signSession } from "@/lib/auth";
 import { cleaningPrompt } from "@/lib/cleaning";
 import { fileName, tagAiStaged } from "@/lib/exportImage";
@@ -12,8 +13,11 @@ import { disclosure, listingFacts } from "@/lib/listing";
 import { cancelCalls, newLog, runCalls } from "@/lib/live";
 import { momentAt, panCrop, reelLength, reelPlan } from "@/lib/reel";
 import {
+  addDesign,
   addRooms,
   cleanedOf,
+  closestRatio,
+  designBase,
   emptyShoot,
   exampleShoot,
   moveRoom,
@@ -21,6 +25,8 @@ import {
   newShot,
   photoIds,
   setCleaned,
+  undoDesign,
+  withoutLastDesign,
 } from "@/lib/shoot";
 import type { HouseRecord } from "@/lib/types";
 import { roomFacts } from "@/lib/useShoot";
@@ -302,4 +308,95 @@ test("a cleaned photo says so inside the file", () => {
   const png = new Uint8Array([0x89, 0x50]);
   assert.deepEqual(tagAiStaged(png), png);
   assert.equal(fileName(2, "Living room", "AI-staged"), "02-living-room-ai-staged.jpg");
+});
+
+const change = { imageBase64: "room", mimeType: "image/jpeg", room: "Living room", request: "Add a grey sofa" };
+const sofa = { imageBase64: "sofa", mimeType: "image/jpeg" };
+const searched = {
+  steps: [
+    { type: "google_search_call" },
+    { type: "google_search_result", result: [{ search_suggestions: "<div>grey sofa</div>" }] },
+    {
+      type: "model_output",
+      content: [
+        { type: "text", text: "Here", annotations: [{ type: "url_citation", url: "https://shop.example/sofa", title: "shop.example" }] },
+        { type: "image", data: "new", mime_type: "image/jpeg" },
+      ],
+    },
+  ],
+};
+
+test("a named change is drawn with Google Search, and what it found comes back", async () => {
+  const sent = gemini(searched);
+  const res = await remodel(post("/api/remodel", change));
+  assert.deepEqual(await res.json(), {
+    imageBase64: "new",
+    mimeType: "image/jpeg",
+    model: "gemini-nano-banana-3",
+    found: { suggestions: "<div>grey sofa</div>", sources: [{ url: "https://shop.example/sofa", title: "shop.example" }] },
+  });
+  const { body } = sent[0];
+  assert.equal(body.store, false);
+  assert.deepEqual(body.tools, [{ type: "google_search", search_types: ["web_search", "image_search"] }]);
+  assert.match(body.input[0].text, /"Add a grey sofa"/);
+  assert.match(body.input[0].text, /Change nothing else/);
+});
+
+test("pictures of the exact item are sent, with the room last and its shape kept, and no search", async () => {
+  const sent = gemini(picture);
+  const res = await remodel(post("/api/remodel", { ...change, items: [sofa], aspectRatio: "16:9" }));
+  assert.equal(res.status, 200);
+  const { body } = sent[0];
+  assert.deepEqual(
+    body.input.slice(1).map((p: { text?: string; data?: string }) => p.data ?? p.text),
+    ["Item to use:", "sofa", "Photograph to edit:", "room"]
+  );
+  assert.match(body.input[0].text, /exact item/);
+  assert.equal(body.response_format.aspect_ratio, "16:9");
+  assert.equal(body.tools, undefined);
+});
+
+test("a key that won't search still draws the change", async () => {
+  const sent = gemini(400, picture);
+  assert.equal((await remodel(post("/api/remodel", change))).status, 200);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].body.tools, undefined);
+  assert.equal(sent[1].body.model, sent[0].body.model);
+});
+
+test("remodelling refuses other sites, bad input, and shares the cleaning cap", async () => {
+  const db = new DatabaseSync(":memory:");
+  bind({ DB: d1(db) });
+  process.env.HOME_DAILY_CLEANS = "1";
+  const sent = gemini(picture);
+  assert.equal((await remodel(post("/api/remodel", change, "http://elsewhere"))).status, 403);
+  assert.equal((await remodel(post("/api/remodel", { ...change, request: "  " }))).status, 400);
+  assert.equal((await remodel(post("/api/remodel", { ...change, items: [sofa, sofa, sofa, sofa] }))).status, 400);
+  assert.equal((await remodel(post("/api/remodel", { ...change, items: [{ ...sofa, mimeType: "text/html" }] }))).status, 400);
+  assert.equal(
+    (await remodel(post("/api/remodel", { ...change, items: [{ ...sofa, imageBase64: "x".repeat(2_000_001) }] }))).status,
+    413
+  );
+  assert.equal(sent.length, 0);
+  assert.equal((await remodel(post("/api/remodel", change))).status, 200);
+  assert.equal((await clean(post("/api/clean", photo))).status, 429);
+});
+
+test("changes build on each other, can be taken back, and are deleted with the room", () => {
+  let shoot = addRooms(emptyShoot(), [newRoom("Lounge", [newShot("a")])]);
+  shoot = setCleaned(shoot, "a", "tidy", { id: "tidy" });
+  assert.equal(designBase(shoot.rooms[0]).id, "tidy");
+  shoot = addDesign(shoot, "a", { id: "one", request: "sofa" });
+  shoot = addDesign(shoot, "a", { id: "two", request: "paint" });
+  assert.equal(designBase(shoot.rooms[0]).id, "two");
+  assert.equal(designBase(withoutLastDesign(shoot.rooms[0])).id, "one");
+  assert.equal(cleanedOf(shoot.rooms[0])?.id, "tidy"); // the packs still get the room as it is
+  assert.deepEqual(photoIds(shoot.rooms[0]), ["a", "tidy", "one", "two"]);
+  assert.equal(designBase(undoDesign(undoDesign(shoot, "a"), "a").rooms[0]).id, "tidy");
+});
+
+test("a photo's shape is matched to one Gemini can be asked for", () => {
+  assert.equal(closestRatio(4032, 3024), "4:3");
+  assert.equal(closestRatio(1080, 1920), "9:16");
+  assert.equal(closestRatio(2048, 1152), "16:9");
 });

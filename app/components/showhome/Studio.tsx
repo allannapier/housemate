@@ -28,6 +28,7 @@ interface Props {
   onRetake: (id: string, file: File) => void;
   onMove: (id: string, by: -1 | 1) => void;
   onRemove: (room: Room) => void;
+  onDesign: (room: Room) => void;
   onListing: () => void;
   onSocial: () => void;
 }
@@ -69,7 +70,7 @@ export default function Studio(p: Props) {
           <BeforeAfter before={sample.url!} after={sample.cleaned.tidy!.url!} name="Example kitchen" mark="Example" />
           <div className="centred">
             <h1>Film it as it is.<br />Show it at its best.</h1>
-            <p className="muted">Walk round your home. Get clean photos for a listing or a room tour.</p>
+            <p className="muted">Walk round your home. Get clean photos, or try a new sofa or an extension.</p>
             <p className="promise">{PROMISE}</p>
             <GeminiNote>Filming and cleaning by Gemini</GeminiNote>
           </div>
@@ -128,6 +129,7 @@ export default function Studio(p: Props) {
             onRetake={(file) => p.onRetake(room.id, file)}
             onMove={(by) => p.onMove(room.id, by)}
             onRemove={() => p.onRemove(room)}
+            onDesign={() => p.onDesign(room)}
           />
         ))}
         <div className="addmore">
@@ -137,7 +139,7 @@ export default function Studio(p: Props) {
             Film my home
           </button>
         </div>
-        <p className="muted small">Room photos are kept on this phone. Cleaning sends the photo to Google.</p>
+        <p className="muted small">Room photos are kept on this phone. Cleaning or remodelling sends the photo to Google.</p>
       </main>
       <footer className="dock row2">
         <button className="btn" onClick={p.onListing}>Listing pack</button>

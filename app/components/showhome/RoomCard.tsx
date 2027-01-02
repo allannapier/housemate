@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import {
   chosenShot,
   cleanedOf,
@@ -10,26 +9,9 @@ import {
   type Picture,
   type Room,
 } from "@/lib/shoot";
-import { pictureUrl } from "@/lib/useShoot";
 import Icon from "../Icon";
 import BeforeAfter from "./BeforeAfter";
-
-function useUrl(picture?: Picture): string | undefined {
-  const id = picture?.id;
-  const [loaded, setLoaded] = useState<{ id: string; url?: string }>();
-  useEffect(() => {
-    if (!picture) return;
-    let live = true;
-    pictureUrl(picture)
-      .then((url) => live && setLoaded({ id: picture.id, url }))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-    // A picture never changes under its id.
-  }, [id]);
-  return picture?.url ?? (loaded && loaded.id === id ? loaded.url : undefined);
-}
+import { useUrl } from "./useUrl";
 
 function Thumb({ picture, label, on, onClick }: { picture: Picture; label: string; on: boolean; onClick: () => void }) {
   const url = useUrl(picture);
@@ -53,6 +35,7 @@ interface Props {
   onRetake: (file: File) => void;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
+  onDesign: () => void;
 }
 
 export default function RoomCard({ room, first, last, cleaning, error, ...on }: Props) {
@@ -135,6 +118,9 @@ export default function RoomCard({ room, first, last, cleaning, error, ...on }: 
         </div>
       )}
       {error && <p className="error" role="alert">{error}</p>}
+      <button className="btn sec" onClick={on.onDesign}>
+        {shot.designs?.length ? `Your design (${shot.designs.length})` : "Remodel"}
+      </button>
 
       <div className="shots">
         {room.shots.length > 1 &&

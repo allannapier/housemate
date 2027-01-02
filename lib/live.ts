@@ -74,6 +74,18 @@ export function sessionSetup(model: string) {
             },
             ["request"]
           ),
+          declare(
+            "remodel_photo",
+            "Take a still photo of what the camera sees now and show a change the owner is picturing. Use when they ask to add, replace, move, build, extend or repaint something.",
+            {
+              request: {
+                type: "STRING",
+                description: "The whole change, e.g. Add a dark green velvet sofa against the far wall",
+              },
+              ...ROOM_FIELD,
+            },
+            ["request"]
+          ),
         ],
       },
     ],
@@ -144,14 +156,15 @@ export function readMessage(raw: string): LiveMessage {
   };
 }
 
-/** A photo to be cleaned, as asked for on the tour. */
+/** A photo to be cleaned or remodelled, as asked for on the tour. */
 export interface CleanJob {
   /** The photo taken of the view, a JPEG data URL. */
   still: string;
   /** Empty if no room has been named. */
   room: string;
   request: string;
-  mode: Mode;
+  /** "design" is a change to the home, not a clean of it. */
+  mode: Mode | "design";
   style: Style;
 }
 
@@ -221,8 +234,12 @@ export function runCalls(
       } else {
         response = { error: "Say which room it is." };
       }
-    } else if (name === "clean_photo") {
-      if (view) {
+    } else if (name === "clean_photo" || name === "remodel_photo") {
+      const design = name === "remodel_photo";
+      const request = redactItem(str(args.request, design ? 300 : 200));
+      if (design && !request) {
+        response = { error: "Say what to change." };
+      } else if (view) {
         // A room said here counts only when none has been: start_room is what moves rooms.
         const said = room ? "" : saidRoom(str(args.room, 60));
         if (said) {
@@ -230,14 +247,18 @@ export function runCalls(
           room = said;
         }
         // One photo of one view, however many times it is asked for at once.
-        clean ??= {
-          still: view,
-          room,
-          request: redactItem(str(args.request, 200)),
-          mode: args.mode === "staged" ? "staged" : "tidy",
-          style: STYLES.find((s) => s.id === args.style)?.id ?? "bright",
-        };
-        response = { result: "photo taken, now being cleaned. It is not ready yet.", room: room || undefined };
+        // Asked to do both at once, the change is the one that can't be made later with a tap.
+        if (!clean || (design && clean.mode !== "design")) {
+          clean = {
+            still: view,
+            room,
+            request,
+            mode: design ? "design" : args.mode === "staged" ? "staged" : "tidy",
+            style: STYLES.find((s) => s.id === args.style)?.id ?? "bright",
+          };
+        }
+        const doing = design ? "drawn" : "cleaned";
+        response = { result: `photo taken, now being ${doing}. It is not ready yet.`, room: room || undefined };
       } else {
         response = { error: "The camera isn’t ready. Ask them to try again." };
       }

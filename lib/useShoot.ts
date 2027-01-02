@@ -1,13 +1,19 @@
 /** The shoot on screen, and the cleaning of it, which carries on while other screens are open. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { deletePhoto, savePhoto, showPhoto, toJpeg } from "./photos";
+import type { Found } from "./gemini"; // types only: it is server code
+import { deletePhoto, pictureSize, savePhoto, showPhoto, toJpeg } from "./photos";
 import { roomFrom } from "./home";
 import {
+  addDesign,
   chosenShot,
   cleanedOf,
+  closestRatio,
+  designBase,
   emptyShoot,
   setCleaned,
+  undoDesign,
   variantOf,
+  withoutLastDesign,
   type Mode,
   type Picture,
   type Room,
@@ -68,6 +74,33 @@ export async function requestCleaned(
   return `data:${data.mimeType};base64,${data.imageBase64}`;
 }
 
+const asUpload = (url: string) => ({ mimeType: url.slice(5, url.indexOf(";")), imageBase64: url.split(",")[1] });
+
+/** Send a photo and a change to it, with any pictures of the exact thing wanted. */
+export async function requestDesign(
+  source: string,
+  { room, request, items = [] }: { room: string; request: string; items?: string[] },
+  signal?: AbortSignal
+): Promise<{ picture: string; found?: Found }> {
+  const photo = await toJpeg(source);
+  const size = await pictureSize(photo);
+  const res = await fetch("/api/remodel", {
+    signal,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...asUpload(photo),
+      room,
+      request,
+      items: items.map(asUpload),
+      aspectRatio: closestRatio(size.width, size.height),
+    }),
+  }).catch(() => null);
+  const data = await res?.json().catch(() => null);
+  if (!res?.ok || !data?.imageBase64) throw new Error(data?.error ?? "Couldn’t make that change. Please try again.");
+  return { picture: `data:${data.mimeType};base64,${data.imageBase64}`, found: data.found };
+}
+
 export function useShoot(account?: string, demoId?: string) {
   const key = demoId ? DEMO_KEY : account ? `${DEVICE_KEY}:${account}` : DEVICE_KEY;
   const [shoot, setShoot] = useState<Shoot | null>(null);
@@ -76,6 +109,9 @@ export function useShoot(account?: string, demoId?: string) {
   const [busy, setBusy] = useState<string[]>([]);
   const running = useRef(new Set<string>());
   const [errors, setErrors] = useState<Record<string, string>>({});
+  /** By design id. Search results are shown while the app is open, and not stored. */
+  const [found, setFound] = useState<Record<string, Found>>({});
+  const noteFound = useCallback((id: string, search: Found) => setFound((f) => ({ ...f, [id]: search })), []);
 
   useEffect(() => {
     // Storage only exists in the browser, so load after the first render.
@@ -139,6 +175,61 @@ export function useShoot(account?: string, demoId?: string) {
   }, []);
 
   /**
+   * Make a change to a room's photo, on top of any already made. `again` swaps the last change
+   * for another go at it, and keeps it if that fails. Returns false if it failed.
+   */
+  const remodel = useCallback(
+    async (room: Room, request: string, items: string[], again = false): Promise<boolean> => {
+      const shot = chosenShot(room);
+      const job = `${shot.id}:design`;
+      const stillThere = () => latest.current?.rooms.flatMap((r) => r.shots).find((s) => s.id === shot.id);
+      if (running.current.has(job) || !stillThere()) return false;
+      running.current.add(job);
+      setBusy([...running.current]);
+      setErrors(({ [`design:${room.id}`]: _, ...rest }) => rest);
+      try {
+        const from = again ? withoutLastDesign(room) : room;
+        const source = await pictureUrl(designBase(from));
+        if (!source) throw new Error("That photo is no longer on this device.");
+        const made = await requestDesign(source, { room: room.name, request, items });
+
+        const id = uid();
+        await savePhoto(id, made.picture).catch(() => {
+          throw new Error("Couldn’t save the picture on this device. Free some space and try again.");
+        });
+        if (!stillThere()) {
+          await deletePhoto(id).catch(() => {});
+          return true;
+        }
+        if (made.found) noteFound(id, made.found);
+        const add = (s: Shoot) => addDesign(again ? undoDesign(s, shot.id) : s, shot.id, { id, request });
+        const replaced = again ? stillThere()?.designs?.at(-1) : undefined;
+        if (replaced) deletePhoto(replaced.id).catch(() => {});
+        latest.current = add(latest.current!);
+        setShoot((s) => s && add(s));
+        return true;
+      } catch (err) {
+        setErrors((e) => ({ ...e, [`design:${room.id}`]: (err as Error).message }));
+        return false;
+      } finally {
+        running.current.delete(job);
+        setBusy([...running.current]);
+      }
+    },
+    [noteFound]
+  );
+
+  /** Take back a room's last change. */
+  const undo = useCallback((room: Room) => {
+    const shot = chosenShot(room);
+    const last = shot.designs?.at(-1);
+    if (!last || !latest.current) return;
+    deletePhoto(last.id).catch(() => {});
+    latest.current = undoDesign(latest.current, shot.id);
+    setShoot((s) => s && undoDesign(s, shot.id));
+  }, []);
+
+  /**
    * Every room without a picture, one at a time, as it is by then. Stops at the first
    * that fails, as the rest would likely fail too.
    */
@@ -152,5 +243,5 @@ export function useShoot(account?: string, demoId?: string) {
     [clean]
   );
 
-  return { shoot, setShoot, busy, errors, clean, cleanAll };
+  return { shoot, setShoot, busy, errors, clean, cleanAll, remodel, undo, found, noteFound };
 }

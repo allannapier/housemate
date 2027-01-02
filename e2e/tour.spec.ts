@@ -702,3 +702,45 @@ test("the first screen offers capture, and nothing goes to Google before Start",
   await live(page);
   expect(asked).toEqual(["/api/tour/token"]);
 });
+
+test("asked to put a sofa there, it draws the idea and keeps it apart from the photo", async ({ page }) => {
+  const google = await fakeGemini(page);
+  const sent: any[] = [];
+  await page.route("**/api/remodel", (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    // Any real picture will do for the drawn one: the one sent.
+    return route.fulfill({
+      json: {
+        imageBase64: body.imageBase64,
+        mimeType: "image/jpeg",
+        found: { sources: [{ url: "https://shop.example/sofa", title: "shop.example" }], suggestions: "<p>grey sofa</p>" },
+      },
+    });
+  });
+  await startTour(page);
+  await live(page);
+  await expect.poll(() => google.of("video").length).toBeGreaterThan(0);
+
+  google.say({
+    toolCall: {
+      functionCalls: [{ id: "draw", name: "remodel_photo", args: { request: "Put a grey sofa there", room: "lounge" } }],
+    },
+  });
+  await expect.poll(() => google.replies().length).toBe(1);
+  await expect(page.getByText(/Your idea is ready for Living room|Your idea is ready for Lounge/)).toBeVisible();
+  expect(sent[0]).toMatchObject({ request: "Put a grey sofa there", items: [] });
+
+  await end(page);
+  await atReview(page);
+  await expect(filmedRooms(page).getByText("Design idea")).toBeVisible();
+  await expect(filmedRooms(page).getByRole("link", { name: "shop.example" })).toBeVisible();
+  await expect(page.getByTitle("Google Search suggestions")).toBeVisible();
+  await saveAll(page).click();
+
+  await expect(page.getByText("Not cleaned")).toBeVisible(); // the room as it is hasn't changed
+  await page.getByRole("button", { name: "Your design (1)" }).click();
+  await expect(page.getByRole("list", { name: "Changes" })).toHaveText("Put a grey sofa there");
+  await expect(page.getByRole("slider")).toBeVisible();
+  await expect(page.getByTitle("Google Search suggestions")).toBeVisible();
+});

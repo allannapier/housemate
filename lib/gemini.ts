@@ -153,44 +153,107 @@ export function geminiImageModels(): string[] {
 }
 
 interface Interaction {
-  steps?: { type?: string; content?: { type?: string; data?: string; mime_type?: string }[] }[];
+  steps?: {
+    type?: string;
+    search_suggestions?: string;
+    result?: { search_suggestions?: string }[];
+    content?: {
+      type?: string;
+      data?: string;
+      mime_type?: string;
+      annotations?: { type?: string; url?: string; title?: string }[];
+    }[];
+  }[];
+}
+
+interface ImageData {
+  data: string;
+  mimeType: string;
+}
+
+/** What Google Search gave a picture, which has to be shown with it. */
+export interface Found {
+  suggestions?: string;
+  sources: { url: string; title: string }[];
+}
+
+const SEARCH_TOOL = { type: "google_search", search_types: ["web_search", "image_search"] };
+
+const imagePart = (image: ImageData) => ({ type: "image", mime_type: image.mimeType, data: image.data });
+
+function foundIn(steps: NonNullable<Interaction["steps"]>): Found | undefined {
+  const results = steps.filter((s) => s.type === "google_search_result");
+  const suggestions = results
+    .flatMap((s) => [s, ...(s.result ?? [])])
+    .map((r) => r.search_suggestions)
+    .find(Boolean);
+  const cited = steps
+    .flatMap((s) => s.content ?? [])
+    .flatMap((c) => c.annotations ?? [])
+    .filter((a) => a.type === "url_citation" && a.url?.startsWith("https://"))
+    .map((a) => ({ url: a.url!, title: (a.title ?? "").slice(0, 80) }));
+  const sources = [...new Map(cited.map((s) => [s.title || s.url, s])).values()].slice(0, 6);
+  return suggestions || sources.length ? { suggestions, sources } : undefined;
 }
 
 /**
  * Edit a photo with a Gemini image model. Google is asked not to store the exchange.
- * The output keeps the input's shape unless told otherwise, so none is given.
+ * The output keeps the input's shape unless told otherwise. With `references` there are
+ * several inputs, so the photo goes last and its shape is given. `search` lets the model
+ * look things up with Google, and is dropped if the key or model won't have it.
  */
-export async function geminiImage(prompt: string, image: { data: string; mimeType: string }) {
+export async function geminiImage(
+  prompt: string,
+  image: ImageData,
+  { references = [], search = false, aspectRatio }: { references?: ImageData[]; search?: boolean; aspectRatio?: string } = {}
+) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY is not set");
 
-  const models = geminiImageModels();
-  let res: Response | undefined;
-  let model = "";
-  for (model of models) {
-    res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+  const input = [
+    { type: "text", text: prompt },
+    ...references.flatMap((r) => [{ type: "text", text: "Item to use:" }, imagePart(r)]),
+    ...(references.length ? [{ type: "text", text: "Photograph to edit:" }] : []),
+    imagePart(image),
+  ];
+  const ask = (model: string, searching: boolean) =>
+    fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key, "Api-Revision": "2026-05-20" },
       body: JSON.stringify({
         model,
         store: false,
-        input: [
-          { type: "text", text: prompt },
-          { type: "image", mime_type: image.mimeType, data: image.data },
-        ],
-        response_format: { type: "image", mime_type: "image/jpeg", image_size: "2K" },
+        input,
+        ...(searching ? { tools: [SEARCH_TOOL] } : {}),
+        response_format: {
+          type: "image",
+          mime_type: "image/jpeg",
+          image_size: "2K",
+          ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
+        },
       }),
       signal: AbortSignal.timeout(90_000),
     });
+
+  const models = geminiImageModels();
+  let res: Response | undefined;
+  let model = "";
+  for (model of models) {
+    res = await ask(model, search);
+    if (search && [400, 403, 429].includes(res.status)) {
+      console.warn(`Search refused on ${model}:`, (await failure(res)).message);
+      res = await ask(model, false);
+    }
     if (res.status !== 404) break;
     console.warn(`No image model ${model} on this key`);
   }
   if (!res?.ok) throw await failure(res!);
 
-  const out = ((await res.json()) as Interaction).steps
-    ?.filter((s) => s.type === "model_output")
+  const steps = ((await res.json()) as Interaction).steps ?? [];
+  const out = steps
+    .filter((s) => s.type === "model_output")
     .flatMap((s) => s.content ?? [])
     .find((c) => c.type === "image" && c.data);
   if (!out?.data) throw new Error(`${model} returned no picture`);
-  return { data: out.data, mimeType: out.mime_type ?? "image/jpeg", model };
+  return { data: out.data, mimeType: out.mime_type ?? "image/jpeg", model, found: foundIn(steps) };
 }
