@@ -57,6 +57,8 @@ export interface Room {
   chosen: string;
   mode: Mode;
   style: Style;
+  /** A designed still other than the chosen one, which the room's design still opens. */
+  designShot?: string;
 }
 
 export interface Shoot {
@@ -107,7 +109,8 @@ export function addRooms(shoot: Shoot, added: Room[]): Shoot {
     if (at >= 0) {
       // A still that arrives already cleaned brings the setting it was cleaned with.
       const { mode, style } = cleanedOf(room) ? room : rooms[at];
-      rooms[at] = { ...rooms[at], mode, style, shots: [...room.shots, ...rooms[at].shots], chosen: room.chosen };
+      const designShot = room.designShot ?? rooms[at].designShot;
+      rooms[at] = { ...rooms[at], mode, style, designShot, shots: [...room.shots, ...rooms[at].shots], chosen: room.chosen };
     } else {
       const name = isAutoName(room.name) ? autoName(rooms.map((r) => r.name)) : room.name;
       rooms.push({ ...room, name });
@@ -150,6 +153,12 @@ export const withoutLastDesign = (room: Room): Room => {
   const shot = chosenShot(room);
   return { ...room, shots: room.shots.map((s) => (s === shot ? { ...s, designs: s.designs?.slice(0, -1) } : s)) };
 };
+
+/** The room as its design screen sees it: on the still the design was made from. */
+export const designRoom = (room: Room): Room =>
+  !chosenShot(room).designs?.length && room.shots.some((s) => s.id === room.designShot && s.designs?.length)
+    ? { ...room, chosen: room.designShot! }
+    : room;
 
 /** What a new change is made to: the last design, else the photo as the card shows it. */
 export const designBase = (room: Room): Picture => chosenShot(room).designs?.at(-1) ?? cleanedOf(room) ?? chosenShot(room);

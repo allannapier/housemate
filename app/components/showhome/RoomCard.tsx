@@ -3,6 +3,7 @@
 import {
   chosenShot,
   cleanedOf,
+  designRoom,
   ROOM_NAMES,
   STYLES,
   variantOf,
@@ -41,6 +42,7 @@ interface Props {
 export default function RoomCard({ room, first, last, cleaning, error, ...on }: Props) {
   const shot = chosenShot(room);
   const cleaned = cleanedOf(room);
+  const designs = chosenShot(designRoom(room)).designs?.length;
   const before = useUrl(shot);
   const after = useUrl(cleaned);
   const name = room.name || "Room";
@@ -119,7 +121,7 @@ export default function RoomCard({ room, first, last, cleaning, error, ...on }: 
       )}
       {error && <p className="error" role="alert">{error}</p>}
       <button className="btn sec" onClick={on.onDesign}>
-        {shot.designs?.length ? `Your design (${shot.designs.length})` : "Remodel"}
+        {designs ? `Your design (${designs})` : "Remodel"}
       </button>
 
       <div className="shots">
@@ -130,7 +132,7 @@ export default function RoomCard({ room, first, last, cleaning, error, ...on }: 
               picture={s}
               label={`Use shot ${i + 1}`}
               on={s.id === shot.id}
-              onClick={() => on.onChange((r) => ({ ...r, chosen: s.id }))}
+              onClick={() => on.onChange((r) => ({ ...r, chosen: s.id, designShot: undefined }))}
             />
           ))}
         {!shot.url && (

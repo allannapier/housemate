@@ -329,5 +329,6 @@ h2 + .list { margin-top: 8px; }
 }
 
 /* Remodel */
+.shots.wrap { flex-wrap: wrap; }
 .changes { list-style: decimal; padding-left: 20px; overflow-wrap: anywhere; }
 .shoplink { display: inline-flex; align-items: center; margin-left: auto; text-decoration: none; white-space: nowrap; }

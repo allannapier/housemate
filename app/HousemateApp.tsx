@@ -12,6 +12,7 @@ import {
   addRooms,
   changeRoom,
   chosenShot,
+  designRoom,
   emptyShoot,
   exampleShoot,
   moveRoom,
@@ -213,6 +214,8 @@ export default function App({ email, demoId }: Props) {
       const added: Room[] = [];
       for (const room of rooms) {
         const shots = [];
+        /** A still that was cleaned, and how, in case the chosen one only has a design. */
+        let tidied: { id: string; mode: Room["mode"]; style: Room["style"] } | undefined;
         /** How the chosen photo was cleaned, if it was asked for, so that the card shows it. */
         let setting: Partial<Pick<Room, "mode" | "style">> = {};
         for (const [i, url] of room.urls.entries()) {
@@ -229,12 +232,20 @@ export default function App({ email, demoId }: Props) {
             shot.ask = clean.request || undefined;
             if (clean.after) {
               shot.cleaned[variantOf({ mode, style })] = { id: await store(clean.after) };
+              tidied = { id: shot.id, mode, style };
             }
             if (i === room.chosen) setting = { mode, style };
           }
           shots.push(shot);
         }
-        added.push({ ...newRoom(room.name.trim(), shots, shots[room.chosen].id), ...setting });
+        const chosen = shots[room.chosen];
+        // The listing gets the tidied photo, and the design stays a tap away.
+        if (chosen.designs && tidied) {
+          const { id, ...how } = tidied;
+          added.push({ ...newRoom(room.name.trim(), shots, id), ...how, designShot: chosen.id });
+        } else {
+          added.push({ ...newRoom(room.name.trim(), shots, chosen.id), ...setting });
+        }
       }
       // Discarded with the back button while the photos were being stored.
       if (nothingUnsaved()) return dropPhotos();
@@ -589,8 +600,9 @@ export default function App({ email, demoId }: Props) {
       return <Social pictures={pictures} onBack={back} />;
     }
     if (view.name === "design") {
-      const picked = shoot.rooms.find((r) => r.id === view.id);
-      if (picked) {
+      const room = shoot.rooms.find((r) => r.id === view.id);
+      if (room) {
+        const picked = designRoom(room);
         return (
           <Design
             key={picked.id}

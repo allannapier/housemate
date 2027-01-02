@@ -143,7 +143,7 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
 
         <div>
           <p className="l">Want an exact one? Add its picture</p>
-          <div className="shots">
+          <div className="shots wrap">
             {items.map((url, i) => (
               <button
                 key={i}

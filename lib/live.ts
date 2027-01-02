@@ -76,7 +76,7 @@ export function sessionSetup(model: string) {
           ),
           declare(
             "remodel_photo",
-            "Take a still photo of what the camera sees now and show a change the owner is picturing. Use when they ask to add, replace, move, build, extend or repaint something.",
+            "Take a still photo of what the camera sees now and show a change the owner is picturing. Use when they ask to add, replace, move or take out furniture, or to build, extend or repaint something.",
             {
               request: {
                 type: "STRING",

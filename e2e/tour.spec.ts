@@ -1,4 +1,4 @@
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { EMAIL } from "./auth.env";
 import { openRecords } from "./records";
 
@@ -743,4 +743,28 @@ test("asked to put a sofa there, it draws the idea and keeps it apart from the p
   await expect(page.getByRole("list", { name: "Changes" })).toHaveText("Put a grey sofa there");
   await expect(page.getByRole("slider")).toBeVisible();
   await expect(page.getByTitle("Google Search suggestions")).toBeVisible();
+});
+
+test("cleared then remodelled in one room, the card shows the tidied photo and still opens the design", async ({ page }) => {
+  const google = await fakeGemini(page);
+  const echo = (route: Route) =>
+    route.fulfill({ json: { imageBase64: route.request().postDataJSON().imageBase64, mimeType: "image/jpeg" } });
+  await page.route("**/api/clean", echo);
+  await page.route("**/api/remodel", echo);
+  await startTour(page);
+  await live(page);
+  await expect.poll(() => google.of("video").length).toBeGreaterThan(0);
+
+  askToClean(google);
+  await expect(page.getByText("Cleaned Kitchen. End the tour to see it.")).toBeVisible();
+  google.say({ toolCall: { functionCalls: [{ id: "draw", name: "remodel_photo", args: { request: "Add an island" } }] } });
+  await expect(page.getByText("Your idea is ready for Kitchen. End the tour to see it.")).toBeVisible();
+  await end(page);
+  await atReview(page);
+  await saveAll(page).click();
+
+  const kitchen = page.getByRole("region", { name: "Kitchen" });
+  await expect(kitchen.getByRole("img", { name: "Kitchen after" })).toBeVisible();
+  await kitchen.getByRole("button", { name: "Your design (1)" }).click();
+  await expect(page.getByRole("list", { name: "Changes" })).toHaveText("Add an island");
 });
