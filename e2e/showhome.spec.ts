@@ -203,3 +203,87 @@ test("the social pack makes a vertical video and photos sized for posts", async 
     .toEqual([1080, 1920]);
   await expect(page.getByRole("button", { name: "Download video" })).toBeVisible();
 });
+
+/** Answer the remodelling route, a new colour each time, recording what was sent. */
+async function mockRemodel(page: Page) {
+  const sent: any[] = [];
+  await page.route("**/api/remodel", async (route) => {
+    sent.push(route.request().postDataJSON());
+    const imageBase64 = await jpeg(page, ["#c33", "#3c3", "#33c"][sent.length % 3]);
+    await new Promise((done) => setTimeout(done, 200));
+    await route.fulfill({ json: { imageBase64, mimeType: "image/jpeg" } });
+  });
+  return sent;
+}
+
+const changes = (page: Page) => page.getByRole("list", { name: "Changes" }).getByRole("listitem");
+const drawn = (page: Page) => page.getByRole("img", { name: "Room 1 after" });
+
+test("a room is remodelled a change at a time, with the exact item, and can be undone", async ({ page }) => {
+  const sent = await mockRemodel(page);
+  await page.goto("/");
+  await addRooms(page, 1);
+  await room(page, "Room 1").getByRole("button", { name: "Remodel" }).click();
+
+  const show = page.getByRole("button", { name: "Show me" });
+  await expect(show).toBeDisabled();
+  await page.getByRole("button", { name: "New sofa" }).click();
+  await expect(page.getByRole("link", { name: "Find it in shops ↗" })).toHaveAttribute("href", /tbm=shop&q=Replace%20the%20sofa/);
+  await page.getByLabel("Add a picture of the item").setInputFiles({
+    name: "sofa.jpg",
+    mimeType: "image/jpeg",
+    buffer: Buffer.from(await jpeg(page, "#080", 2000, 1000), "base64"),
+  });
+  await expect(page.getByRole("button", { name: "Remove item picture 1" })).toBeVisible();
+  await show.click();
+  await expect(page.getByRole("status")).toContainText("drawing your idea");
+  await expect(page.getByText("Design idea", { exact: true })).toBeVisible();
+  await expect(changes(page)).toHaveText(["Replace the sofa with a dark green velvet one"]);
+  expect(sent[0].items).toHaveLength(1);
+  expect(sent[0].aspectRatio).toBe("4:3");
+  await expect(page.getByLabel("What next?")).toHaveValue("");
+  const first = await drawn(page).getAttribute("src");
+
+  // The next change is made to the picture with the last one in it.
+  await page.getByLabel("What next?").fill("Paint the walls blue");
+  await show.click();
+  await expect(changes(page)).toHaveCount(2);
+  expect(`data:image/jpeg;base64,${sent[1].imageBase64}`).not.toBe(`data:image/jpeg;base64,${sent[0].imageBase64}`);
+  expect(sent[1].items).toEqual([]);
+  const second = await drawn(page).getAttribute("src");
+
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(drawn(page)).not.toHaveAttribute("src", second!);
+  await expect(changes(page)).toHaveCount(2);
+  expect(sent[2].imageBase64).toBe(sent[1].imageBase64); // from the same place
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(changes(page)).toHaveCount(1);
+  await expect(drawn(page)).toHaveAttribute("src", first!);
+
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save picture" }).click();
+  expect((await saved).suggestedFilename()).toBe("01-room-1-design-idea.jpg");
+
+  // It is kept, and the packs still show the room as it is.
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Your design (1)" })).toBeVisible();
+  await expect(room(page, "Room 1").getByText("Not cleaned")).toBeVisible();
+  await page.getByRole("button", { name: "Listing pack" }).click();
+  await expect(page.getByRole("list", { name: "Photos" }).getByRole("img")).toHaveAttribute("alt", "01-room-1.jpg");
+});
+
+test("a change that fails says why, and keeps what was typed and drawn", async ({ page }) => {
+  await page.route("**/api/remodel", (route) =>
+    route.fulfill({ status: 429, json: { error: "You’ve reached today’s photo cleaning limit. Try again tomorrow." } })
+  );
+  await page.goto("/");
+  await addRooms(page, 1);
+  await page.getByRole("button", { name: "Remodel" }).click();
+  await page.getByLabel("What would you change?").fill("Add a bay window");
+  await page.getByRole("button", { name: "Show me" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "limit" })).toBeVisible();
+  await expect(page.getByLabel("What would you change?")).toHaveValue("Add a bay window");
+  await expect(page.getByRole("img", { name: "Room 1 before" })).toBeVisible();
+});

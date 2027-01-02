@@ -1,4 +1,4 @@
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { EMAIL } from "./auth.env";
 import { openRecords } from "./records";
 
@@ -687,7 +687,7 @@ test("the first screen offers capture, and nothing goes to Google before Start",
   await expect(page).toHaveTitle("Showhome — film it as it is, show it at its best");
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     "content",
-    "Film your home. Showhome tidies each room with AI for a listing or a room tour, without hiding the house."
+    "Film your home. Showhome tidies each room with AI for a listing or room tour, and shows how a new sofa, paint or extension would look."
   );
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Film it as it is.Show it at its best.");
   await expect(page.getByText("We tidy the mess. We don’t hide the house.")).toBeVisible();
@@ -701,4 +701,70 @@ test("the first screen offers capture, and nothing goes to Google before Start",
   await page.getByRole("button", { name: "Start" }).click();
   await live(page);
   expect(asked).toEqual(["/api/tour/token"]);
+});
+
+test("asked to put a sofa there, it draws the idea and keeps it apart from the photo", async ({ page }) => {
+  const google = await fakeGemini(page);
+  const sent: any[] = [];
+  await page.route("**/api/remodel", (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    // Any real picture will do for the drawn one: the one sent.
+    return route.fulfill({
+      json: {
+        imageBase64: body.imageBase64,
+        mimeType: "image/jpeg",
+        found: { sources: [{ url: "https://shop.example/sofa", title: "shop.example" }], suggestions: "<p>grey sofa</p>" },
+      },
+    });
+  });
+  await startTour(page);
+  await live(page);
+  await expect.poll(() => google.of("video").length).toBeGreaterThan(0);
+
+  google.say({
+    toolCall: {
+      functionCalls: [{ id: "draw", name: "remodel_photo", args: { request: "Put a grey sofa there", room: "lounge" } }],
+    },
+  });
+  await expect.poll(() => google.replies().length).toBe(1);
+  await expect(page.getByText(/Your idea is ready for Living room|Your idea is ready for Lounge/)).toBeVisible();
+  expect(sent[0]).toMatchObject({ request: "Put a grey sofa there", items: [] });
+
+  await end(page);
+  await atReview(page);
+  await expect(filmedRooms(page).getByText("Design idea")).toBeVisible();
+  await expect(filmedRooms(page).getByRole("link", { name: "shop.example" })).toBeVisible();
+  await expect(page.getByTitle("Google Search suggestions")).toBeVisible();
+  await saveAll(page).click();
+
+  await expect(page.getByText("Not cleaned")).toBeVisible(); // the room as it is hasn't changed
+  await page.getByRole("button", { name: "Your design (1)" }).click();
+  await expect(page.getByRole("list", { name: "Changes" })).toHaveText("Put a grey sofa there");
+  await expect(page.getByRole("slider")).toBeVisible();
+  await expect(page.getByTitle("Google Search suggestions")).toBeVisible();
+});
+
+test("cleared then remodelled in one room, the card shows the tidied photo and still opens the design", async ({ page }) => {
+  const google = await fakeGemini(page);
+  const echo = (route: Route) =>
+    route.fulfill({ json: { imageBase64: route.request().postDataJSON().imageBase64, mimeType: "image/jpeg" } });
+  await page.route("**/api/clean", echo);
+  await page.route("**/api/remodel", echo);
+  await startTour(page);
+  await live(page);
+  await expect.poll(() => google.of("video").length).toBeGreaterThan(0);
+
+  askToClean(google);
+  await expect(page.getByText("Cleaned Kitchen. End the tour to see it.")).toBeVisible();
+  google.say({ toolCall: { functionCalls: [{ id: "draw", name: "remodel_photo", args: { request: "Add an island" } }] } });
+  await expect(page.getByText("Your idea is ready for Kitchen. End the tour to see it.")).toBeVisible();
+  await end(page);
+  await atReview(page);
+  await saveAll(page).click();
+
+  const kitchen = page.getByRole("region", { name: "Kitchen" });
+  await expect(kitchen.getByRole("img", { name: "Kitchen after" })).toBeVisible();
+  await kitchen.getByRole("button", { name: "Your design (1)" }).click();
+  await expect(page.getByRole("list", { name: "Changes" })).toHaveText("Add an island");
 });

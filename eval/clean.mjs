@@ -5,6 +5,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cleaningPrompt } from "../lib/cleaning.ts";
+import { remodelPrompt } from "../lib/remodelling.ts";
 import { geminiImage, geminiImageModels } from "../lib/gemini.ts";
 
 const [out = "eval/out", own] = process.argv.slice(2);
@@ -92,6 +93,20 @@ if (!messy) {
         break;
       }
     }
+  }
+  // A remodel of the same room, naming a product the model has to look up.
+  delete process.env.GEMINI_IMAGE_MODEL;
+  const request = "Add an IKEA KALLAX white shelf unit against the wall";
+  try {
+    const out_ = await geminiImage(
+      remodelPrompt({ room: "Kitchen", request, items: 0 }),
+      { data: messy, mimeType: "image/jpeg" },
+      { search: true }
+    );
+    await writeFile(join(out, "remodel.jpg"), Buffer.from(out_.data, "base64"));
+    say(`Remodel by ${out_.model}: ${out_.found ? `searched, ${out_.found.sources.length} sources` : "no search results came back"}`);
+  } catch (err) {
+    say(`Remodel: FAILED ${err.message.slice(0, 300)}`);
   }
   // Only the app's own chain counts.
   await finish(chain.some((model) => worked.includes(model)) ? 0 : 1);

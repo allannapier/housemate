@@ -1,35 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import {
   chosenShot,
   cleanedOf,
+  designRoom,
   ROOM_NAMES,
   STYLES,
   variantOf,
   type Picture,
   type Room,
 } from "@/lib/shoot";
-import { pictureUrl } from "@/lib/useShoot";
 import Icon from "../Icon";
 import BeforeAfter from "./BeforeAfter";
-
-function useUrl(picture?: Picture): string | undefined {
-  const id = picture?.id;
-  const [loaded, setLoaded] = useState<{ id: string; url?: string }>();
-  useEffect(() => {
-    if (!picture) return;
-    let live = true;
-    pictureUrl(picture)
-      .then((url) => live && setLoaded({ id: picture.id, url }))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-    // A picture never changes under its id.
-  }, [id]);
-  return picture?.url ?? (loaded && loaded.id === id ? loaded.url : undefined);
-}
+import { useUrl } from "./useUrl";
 
 function Thumb({ picture, label, on, onClick }: { picture: Picture; label: string; on: boolean; onClick: () => void }) {
   const url = useUrl(picture);
@@ -53,11 +36,13 @@ interface Props {
   onRetake: (file: File) => void;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
+  onDesign: () => void;
 }
 
 export default function RoomCard({ room, first, last, cleaning, error, ...on }: Props) {
   const shot = chosenShot(room);
   const cleaned = cleanedOf(room);
+  const designs = chosenShot(designRoom(room)).designs?.length;
   const before = useUrl(shot);
   const after = useUrl(cleaned);
   const name = room.name || "Room";
@@ -135,6 +120,9 @@ export default function RoomCard({ room, first, last, cleaning, error, ...on }: 
         </div>
       )}
       {error && <p className="error" role="alert">{error}</p>}
+      <button className="btn sec" onClick={on.onDesign}>
+        {designs ? `Your design (${designs})` : "Remodel"}
+      </button>
 
       <div className="shots">
         {room.shots.length > 1 &&
@@ -144,7 +132,7 @@ export default function RoomCard({ room, first, last, cleaning, error, ...on }: 
               picture={s}
               label={`Use shot ${i + 1}`}
               on={s.id === shot.id}
-              onClick={() => on.onChange((r) => ({ ...r, chosen: s.id }))}
+              onClick={() => on.onChange((r) => ({ ...r, chosen: s.id, designShot: undefined }))}
             />
           ))}
         {!shot.url && (

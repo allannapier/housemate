@@ -54,9 +54,17 @@ const readFile = (file: Blob) =>
  * Any picture the browser can open, redrawn as a JPEG no bigger than Gemini needs.
  * Redrawing also drops what the camera wrote into the file, such as where it was taken.
  */
-export async function toJpeg(src: string): Promise<string> {
-  return jpeg(await loadImage(src), ANALYSIS_EDGE, 0.9);
+export async function toJpeg(src: string, edge = ANALYSIS_EDGE): Promise<string> {
+  return jpeg(await loadImage(src), edge, 0.9);
 }
+
+export async function pictureSize(src: string): Promise<{ width: number; height: number }> {
+  const { width, height } = await loadImage(src);
+  return { width, height };
+}
+
+/** A picture of a thing to add, small enough to send. Throws if the browser can't open it. */
+export const itemPhoto = async (file: File): Promise<string> => toJpeg(await readFile(file), 1024);
 
 /** A room photo from a file, ready to keep. Throws if the browser can't open it. */
 export const roomPhoto = async (file: File): Promise<string> => toJpeg(await readFile(file));

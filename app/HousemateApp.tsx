@@ -11,6 +11,8 @@ import { closerLook, deletePhoto, readPhoto, roomPhoto, savePhoto, type Photo } 
 import {
   addRooms,
   changeRoom,
+  chosenShot,
+  designRoom,
   emptyShoot,
   exampleShoot,
   moveRoom,
@@ -38,6 +40,8 @@ import Studio from "./components/showhome/Studio";
 import { usePictures } from "./components/showhome/usePictures";
 import type { Filmed } from "./components/Tour";
 
+const Design = dynamic(() => import("./components/showhome/Design"), { ssr: false });
+
 // Loaded only when someone taps "Film my home".
 const Tour = dynamic(() => import("./components/Tour"), { ssr: false });
 
@@ -46,7 +50,7 @@ type View =
   | { name: "home" | "records" | "add" | "check" | "reminders" | "listing" | "social" }
   /** `live` marks the entry added by Start, which is removed when the tour ends. */
   | { name: "tour"; live?: boolean }
-  | { name: "device"; id: string };
+  | { name: "device" | "design"; id: string };
 
 async function post<T>(url: string, body: unknown, fallback: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
@@ -112,7 +116,7 @@ export default function App({ email, demoId }: Props) {
   }
 
   // The rooms being shown
-  const { shoot, setShoot, busy, errors, clean, cleanAll } = useShoot(email, demoId);
+  const { shoot, setShoot, busy, errors, clean, cleanAll, remodel, undo, found, noteFound } = useShoot(email, demoId);
   const [problem, setProblem] = useState<string | null>(null);
   const [listing, setListing] = useState<ListingDraft>({ purpose: "airbnb", extra: "" });
   const pictures = usePictures(shoot?.rooms ?? []);
@@ -210,21 +214,38 @@ export default function App({ email, demoId }: Props) {
       const added: Room[] = [];
       for (const room of rooms) {
         const shots = [];
+        /** A still that was cleaned, and how, in case the chosen one only has a design. */
+        let tidied: { id: string; mode: Room["mode"]; style: Room["style"] } | undefined;
         /** How the chosen photo was cleaned, if it was asked for, so that the card shows it. */
         let setting: Partial<Pick<Room, "mode" | "style">> = {};
         for (const [i, url] of room.urls.entries()) {
           const shot = newShot(await store(url));
           const clean = cleans.find((c) => c.still === url);
-          if (clean) {
+          if (clean?.mode === "design") {
+            if (clean.after) {
+              const id = await store(clean.after);
+              shot.designs = [{ id, request: clean.request }];
+              if (clean.found) noteFound(id, clean.found);
+            }
+          } else if (clean) {
+            const { mode, style } = clean;
             shot.ask = clean.request || undefined;
             if (clean.after) {
-              shot.cleaned[variantOf(clean)] = { id: await store(clean.after) };
+              shot.cleaned[variantOf({ mode, style })] = { id: await store(clean.after) };
+              tidied = { id: shot.id, mode, style };
             }
-            if (i === room.chosen) setting = { mode: clean.mode, style: clean.style };
+            if (i === room.chosen) setting = { mode, style };
           }
           shots.push(shot);
         }
-        added.push({ ...newRoom(room.name.trim(), shots, shots[room.chosen].id), ...setting });
+        const chosen = shots[room.chosen];
+        // The listing gets the tidied photo, and the design stays a tap away.
+        if (chosen.designs && tidied) {
+          const { id, ...how } = tidied;
+          added.push({ ...newRoom(room.name.trim(), shots, id), ...how, designShot: chosen.id });
+        } else {
+          added.push({ ...newRoom(room.name.trim(), shots, chosen.id), ...setting });
+        }
       }
       // Discarded with the back button while the photos were being stored.
       if (nothingUnsaved()) return dropPhotos();
@@ -578,7 +599,25 @@ export default function App({ email, demoId }: Props) {
     if (view.name === "social") {
       return <Social pictures={pictures} onBack={back} />;
     }
-    if (view.name === "home") {
+    if (view.name === "design") {
+      const room = shoot.rooms.find((r) => r.id === view.id);
+      if (room) {
+        const picked = designRoom(room);
+        return (
+          <Design
+            key={picked.id}
+            room={picked}
+            busy={busy.includes(`${chosenShot(picked).id}:design`)}
+            error={errors[`design:${picked.id}`]}
+            found={found}
+            onChange={(request, items, again) => remodel(picked, request, items, again)}
+            onUndo={() => undo(picked)}
+            onBack={back}
+          />
+        );
+      }
+    }
+    if (view.name === "home" || view.name === "design") {
       return (
         <Studio
           shoot={shoot}
@@ -600,6 +639,7 @@ export default function App({ email, demoId }: Props) {
           onRetake={retake}
           onMove={(id, by) => setShoot((s) => s && moveRoom(s, id, by))}
           onRemove={removeRoom}
+          onDesign={(room) => go({ name: "design", id: room.id })}
           onListing={() => go({ name: "listing" })}
           onSocial={() => go({ name: "social" })}
         />

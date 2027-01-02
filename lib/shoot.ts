@@ -14,6 +14,19 @@ export const STYLES: { id: Style; label: string }[] = [
 /** One cleaned result is kept for each of these, so only Regenerate costs again. */
 export type Variant = "tidy" | `staged:${Style}`;
 
+/** The shapes Gemini can be asked for. */
+export const ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"] as const;
+/** Photos of the exact thing to add. */
+export const MAX_ITEMS = 3;
+
+export function closestRatio(width: number, height: number) {
+  const off = (ratio: string) => {
+    const [w, h] = ratio.split(":").map(Number);
+    return Math.abs(Math.log((width * h) / (height * w)));
+  };
+  return [...ASPECT_RATIOS].sort((a, b) => off(a) - off(b))[0];
+}
+
 export interface Picture {
   /** The photo's id in IndexedDB. */
   id: string;
@@ -21,8 +34,16 @@ export interface Picture {
   url?: string;
 }
 
+/** A change the owner is picturing. It is not how the home is, so it stays out of the packs. */
+export interface Design extends Picture {
+  /** What was asked for. */
+  request: string;
+}
+
 export interface Shot extends Picture {
   cleaned: Partial<Record<Variant, Picture>>;
+  /** Changes tried on this photo, each made to the one before. The last is the one shown. */
+  designs?: Design[];
   /** What the owner asked to have cleared from it, said on the tour. */
   ask?: string;
 }
@@ -36,6 +57,8 @@ export interface Room {
   chosen: string;
   mode: Mode;
   style: Style;
+  /** A designed still other than the chosen one, which the room's design still opens. */
+  designShot?: string;
 }
 
 export interface Shoot {
@@ -72,7 +95,7 @@ export function autoName(taken: string[]): string {
 }
 
 /** The names people tend to want, offered when renaming. */
-export const ROOM_NAMES = ["Kitchen", "Living room", "Bedroom", "Bathroom", "Dining room", "Hall", "Study", "Garden"];
+export const ROOM_NAMES = ["Kitchen", "Living room", "Bedroom", "Bathroom", "Dining room", "Hall", "Study", "Garden", "Outside"];
 
 /**
  * Add what was filmed or uploaded. Filming a room that is already there retakes it: the new
@@ -86,7 +109,8 @@ export function addRooms(shoot: Shoot, added: Room[]): Shoot {
     if (at >= 0) {
       // A still that arrives already cleaned brings the setting it was cleaned with.
       const { mode, style } = cleanedOf(room) ? room : rooms[at];
-      rooms[at] = { ...rooms[at], mode, style, shots: [...room.shots, ...rooms[at].shots], chosen: room.chosen };
+      const designShot = room.designShot ?? rooms[at].designShot;
+      rooms[at] = { ...rooms[at], mode, style, designShot, shots: [...room.shots, ...rooms[at].shots], chosen: room.chosen };
     } else {
       const name = isAutoName(room.name) ? autoName(rooms.map((r) => r.name)) : room.name;
       rooms.push({ ...room, name });
@@ -109,20 +133,39 @@ export function moveRoom(shoot: Shoot, id: string, by: -1 | 1): Shoot {
   return { ...shoot, rooms };
 }
 
+const changeShot = (shoot: Shoot, shotId: string, change: (shot: Shot) => Shot): Shoot => ({
+  ...shoot,
+  rooms: shoot.rooms.map((room) => ({ ...room, shots: room.shots.map((s) => (s.id === shotId ? change(s) : s)) })),
+});
+
 /** Put a cleaned picture on the still it was made from, wherever that still is now. */
-export function setCleaned(shoot: Shoot, shotId: string, variant: Variant, picture: Picture): Shoot {
-  return {
-    ...shoot,
-    rooms: shoot.rooms.map((room) => ({
-      ...room,
-      shots: room.shots.map((s) => (s.id === shotId ? { ...s, cleaned: { ...s.cleaned, [variant]: picture } } : s)),
-    })),
-  };
-}
+export const setCleaned = (shoot: Shoot, shotId: string, variant: Variant, picture: Picture): Shoot =>
+  changeShot(shoot, shotId, (s) => ({ ...s, cleaned: { ...s.cleaned, [variant]: picture } }));
+
+export const addDesign = (shoot: Shoot, shotId: string, design: Design): Shoot =>
+  changeShot(shoot, shotId, (s) => ({ ...s, designs: [...(s.designs ?? []), design] }));
+
+/** Take back the last change. */
+export const undoDesign = (shoot: Shoot, shotId: string): Shoot =>
+  changeShot(shoot, shotId, (s) => ({ ...s, designs: s.designs?.slice(0, -1) }));
+
+export const withoutLastDesign = (room: Room): Room => {
+  const shot = chosenShot(room);
+  return { ...room, shots: room.shots.map((s) => (s === shot ? { ...s, designs: s.designs?.slice(0, -1) } : s)) };
+};
+
+/** The room as its design screen sees it: on the still the design was made from. */
+export const designRoom = (room: Room): Room =>
+  !chosenShot(room).designs?.length && room.shots.some((s) => s.id === room.designShot && s.designs?.length)
+    ? { ...room, chosen: room.designShot! }
+    : room;
+
+/** What a new change is made to: the last design, else the photo as the card shows it. */
+export const designBase = (room: Room): Picture => chosenShot(room).designs?.at(-1) ?? cleanedOf(room) ?? chosenShot(room);
 
 /** Every stored photo a room holds, for deleting with it. */
 export const photoIds = (room: Room): string[] =>
-  room.shots.flatMap((s) => [s, ...Object.values(s.cleaned)]).flatMap((p) => (p.url ? [] : [p.id]));
+  room.shots.flatMap((s) => [s, ...Object.values(s.cleaned), ...(s.designs ?? [])]).flatMap((p) => (p.url ? [] : [p.id]));
 
 const art = (name: string) => `/example/${name}.svg`;
 

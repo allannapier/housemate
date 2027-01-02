@@ -5,6 +5,7 @@ import { shortDate, today } from "@/lib/home";
 import type { HouseRecord, Lookup } from "@/lib/types";
 import Icon from "./Icon";
 import { usePhotoUrl } from "./Photo";
+import Sources from "./Sources";
 
 interface Props {
   record: HouseRecord;
@@ -68,22 +69,7 @@ export default function LookUp({ record, canKeep, onKeep }: Props) {
       <div className="list">
         <p className="prose">{shown.text}</p>
       </div>
-      {!!shown.sources.length && (
-        <div className="sources">
-          {shown.sources.map((s) => (
-            <a key={s.url} href={s.url} target="_blank" rel="noreferrer">{s.title || "Source"}</a>
-          ))}
-        </div>
-      )}
-      {shown.suggestions && (
-        // No scripts; links open in a new tab.
-        <iframe
-          className="suggestions"
-          title="Google Search suggestions"
-          sandbox="allow-popups allow-popups-to-escape-sandbox"
-          srcDoc={`<base target="_blank">${shown.suggestions}`}
-        />
-      )}
+      <Sources sources={shown.sources} suggestions={shown.suggestions} />
       {canKeep && found && (
         <button
           className="btn sec"

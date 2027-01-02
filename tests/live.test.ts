@@ -213,3 +213,13 @@ test("one photo is taken however many times it is asked at once, and none withou
   assert.equal(blind.clean, undefined);
   assert.ok(blind.results[0].response.error);
 });
+
+test("asking on the tour for a change takes the view, and beats a clean asked at once", () => {
+  const add = save("2", { request: "Put a grey sofa there" }, "remodel_photo");
+  const { clean: job, results } = cleanWith(newLog(), "data:view", cleanCall("1", { request: "tidy" }), add);
+  assert.equal(job?.mode, "design");
+  assert.equal(job?.request, "Put a grey sofa there");
+  assert.match(results[1].response.result, /being drawn/);
+  const empty = save("3", {}, "remodel_photo");
+  assert.match(cleanWith(newLog(), "data:view", empty).results[0].response.error, /what to change/);
+});

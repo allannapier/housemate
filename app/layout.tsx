@@ -7,7 +7,7 @@ const nunito = Nunito({ subsets: ["latin"], weight: ["400", "600", "700", "800"]
 export const metadata: Metadata = {
   title: "Showhome — film it as it is, show it at its best",
   description:
-    "Film your home. Showhome tidies each room with AI for a listing or a room tour, without hiding the house.",
+    "Film your home. Showhome tidies each room with AI for a listing or room tour, and shows how a new sofa, paint or extension would look.",
 };
 
 export const viewport: Viewport = { themeColor: "#f4f6fb" };
