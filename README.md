@@ -53,6 +53,26 @@ is open while they are not, so local work and the Gemini eval need no account.
 Removing an address from `ALLOWED_EMAILS` signs that account out, and changing
 `DEMO_KEY` ends every demo.
 
+## Daily limits
+
+Every photo, question, online lookup and tour is counted on the server before
+Gemini is called (`lib/limits.ts`). A close-up second look at a label counts as
+another photo request. Requests Gemini then fails still count.
+
+| Cap | Starting value | Set by |
+|---|---|---|
+| One demo | 30 a day | `DEMO_DAILY_LIMIT` |
+| All demos together | 300 a day | `ALL_DEMOS_DAILY_LIMIT` |
+| One signed-in home | 200 a day | `HOME_DAILY_LIMIT` |
+
+The caps are in `wrangler.jsonc`. Days are UTC. At a cap the app says so in one
+line and Gemini is not called. Counts are kept in the D1 database `housemate`; if
+it can't be reached, demos stop using Gemini and your own home carries on. Off
+Cloudflare (`npm run dev`, `npm start`) nothing is counted.
+
+Deploying creates the database if it doesn't exist. The Workers Builds API token
+needs **D1 → Edit** for that (Cloudflare → My Profile → API Tokens).
+
 ## How Gemini is used at runtime
 
 Gemini is called from server-side route handlers, and in the tour directly from the browser:
@@ -78,11 +98,10 @@ Gemini is called from server-side route handlers, and in the tour directly from 
 - **Without a key** the same routes return sample responses, labelled as such on
   screen (`lib/demoResponses.ts`).
 
-House details live in browser `localStorage` and photos in IndexedDB, so nothing
-needs a sign-up. "See an example home" loads a fictional house
+House details live in browser `localStorage` and photos in IndexedDB. "See an example home" loads a fictional house
 (`lib/exampleHome.ts`). In the browser a photo becomes a 2048px copy for Gemini
 and a 1280px copy to keep; the API validates image type and size (~6MB cap).
-The server stores nothing.
+The server stores only the daily use counts.
 
 ### What goes to Google during a tour
 
@@ -103,8 +122,8 @@ used to improve Google's products.
 Tour tokens are limited with Cloudflare's rate limiter (`TOUR_LIMITER` in
 `wrangler.jsonc`), by visitor IP address. The count is kept per Cloudflare
 location and changing address gets round it, so the spend cap is the real
-protection. Off Cloudflare (`npm run dev`, `npm start`) there is no limit, and
-the app does not rate limit the other Gemini routes.
+protection. The [daily limits](#daily-limits) apply to every Gemini route,
+including the tour.
 
 Search grounding has its own limits: a paid key has a monthly free allowance
 for Gemini 3 models, and on the free tier the lookup falls back to

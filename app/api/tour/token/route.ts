@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { NextRequest, NextResponse } from "next/server";
 import { geminiConfigured, geminiFailure, geminiLiveModel, geminiLiveToken } from "@/lib/gemini";
+import { overLimit } from "@/lib/limits";
 import { sessionSetup } from "@/lib/live";
 
 declare global {
@@ -45,6 +46,9 @@ export async function POST(req: NextRequest) {
   if (!geminiConfigured()) {
     return NextResponse.json({ error: "The tour needs a Gemini key." }, { status: 503 });
   }
+
+  const refused = await overLimit(req);
+  if (refused) return refused;
 
   const model = geminiLiveModel();
   try {
