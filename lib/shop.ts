@@ -50,10 +50,17 @@ const bare = (host: string) => host.toLowerCase().replace(/^www\./, "");
 const shopOf = (o: Offer) => bare(o.domain ?? new URL(o.url!).hostname);
 const priced = (o: Offer) => https(o.url) && typeof costOf(o) === "number" && !!o.price?.currency;
 
+/**
+ * Some shops' pictures are listed with their server's address written twice, which is refused.
+ * Only a repeat of the same server goes: an image service may carry another address on purpose.
+ */
+const once = (url: string) => url.replace(/^(https:\/\/[^/?#]+\/)(?:\1)+/, "$1");
+
 function pictureOf(listed: Listed): string | undefined {
   const images = [...(listed.images ?? [])].sort((a, b) => Number(!!b.is_main_image) - Number(!!a.is_main_image));
   // The cut-out without a background first: it is the better picture of the thing alone.
-  return images.flatMap((i) => [i.cleaned_url, i.url]).find(https);
+  const found = images.flatMap((i) => [i.cleaned_url, i.url]).find(https);
+  return found && once(found);
 }
 
 const withOffer = (offer: Offer) => ({

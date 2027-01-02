@@ -192,6 +192,29 @@ test("a link gives the product with the owner's own shop, never a cheaper one", 
   }
 });
 
+test("a picture listed with its server written twice is asked for once", async () => {
+  const proxied = "https://images.example/fetch/https://cdn.example/sofa.jpg";
+  web(() =>
+    Response.json({
+      products: [
+        listed("a", [offer("x.example", 10)], "https://d1.example/https://d1.example/media/sofa.jpg.webp"),
+        listed("b", [offer("x.example", 10)], proxied),
+      ],
+    })
+  );
+  const { products } = await (await search("sofa")).json();
+  assert.equal(products[0].image, "https://d1.example/media/sofa.jpg.webp");
+  assert.equal(products[1].image, proxied);
+
+  // The signature is for the corrected address, so the picture is fetched from there.
+  const sent = web(() => new Response("img", { headers: { "content-type": "image/webp" } }));
+  const res = await picture(
+    new NextRequest(`http://test/api/shop/picture?${new URLSearchParams({ url: products[0].image, signature: products[0].signature })}`)
+  );
+  assert.equal(res.status, 200);
+  assert.equal(sent[0].url, "https://d1.example/media/sofa.jpg.webp");
+});
+
 test("a link that can't be used says to add a screenshot, and only web pages are looked up", async () => {
   let reply = () => new Response("URL is not a product page", { status: 422 });
   const sent = web(() => reply());
