@@ -146,7 +146,9 @@ textarea.in { height: 76px; padding: 12px 16px; resize: none; }
   padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
 }
 .caption { padding: 12px 16px; border-radius: 12px; background: rgba(18, 26, 43, 0.8); font-weight: 700; }
-.savedlist { display: flex; flex-direction: column; gap: 8px; max-height: 40dvh; overflow-y: auto; }
+.savedlist { display: flex; flex-direction: column; gap: 8px; max-height: 30dvh; overflow-y: auto; }
+.filming { align-self: flex-start; padding: 4px 12px; border-radius: 999px; background: rgba(18, 26, 43, 0.8); font-weight: 800; font-size: 14px; }
+.filmed { display: flex; flex-direction: column; gap: 12px; }
 .saved {
   flex: none; display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 6px 16px 6px 6px;
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text);
@@ -269,6 +271,58 @@ h2 + .list { margin-top: 8px; }
 
 @media (min-width: 1100px) {
   .top { grid-template-columns: 200px minmax(0, 1fr) auto auto; }
-  .top:not(:has(.actions)) { grid-template-columns: 200px minmax(0, 1fr) 200px; grid-template-areas: "logo search add"; column-gap: 32px; }
   .top .topadd { justify-self: end; }
+}
+
+/* Rooms: before and after */
+.filebtn { position: relative; cursor: pointer; }
+.filebtn input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.filebtn:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.textbtn.filebtn { display: inline-flex; align-items: center; margin-left: auto; }
+.compare { position: relative; flex: none; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius); background: var(--tint); }
+.compare img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.split { position: absolute; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: #fff; box-shadow: 0 0 6px rgba(18, 26, 43, 0.6); }
+.split::after { content: "‹ ›"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 40px; height: 40px; border-radius: 50%; background: #fff; color: var(--text); font-weight: 800; display: grid; place-items: center; white-space: nowrap; }
+.compare input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+.compare:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.badge { position: absolute; bottom: 8px; padding: 2px 10px; border-radius: 999px; background: rgba(18, 26, 43, 0.75); color: #fff; font-size: 12px; font-weight: 800; pointer-events: none; }
+.badge.left { left: 8px; }
+.badge.right { right: 8px; }
+.promise { font-weight: 800; }
+.welcome > .compare { width: 100%; }
+.welcome .promise { margin-top: 12px; }
+.links { display: flex; justify-content: center; gap: 16px; }
+
+.room { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.roomhead { display: flex; align-items: center; }
+.roomname { flex: 1; min-width: 0; height: 44px; border: 0; background: none; font-weight: 800; font-size: 18px; }
+.stage { position: relative; }
+.stage .reading { border-radius: var(--radius); }
+.roomtools { display: flex; justify-content: space-between; gap: 8px; }
+.seg { display: flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px; }
+.seg button { min-width: 76px; height: 40px; border: 0; border-radius: 999px; background: none; font-weight: 800; font-size: 14px; }
+.seg button[aria-pressed="true"] { background: var(--text); color: #fff; }
+.chip.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.shots { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 3px; }
+.shot { width: 64px; height: 48px; flex: none; padding: 0; overflow: hidden; border: 2px solid transparent; border-radius: 8px; background: var(--tint); }
+.shot.on { border-color: var(--accent); }
+.addmore { display: flex; flex-direction: column; gap: 8px; }
+.dock.row2 { flex-direction: row; gap: 8px; }
+.dock.row2 .btn + .btn { margin-top: 0; }
+
+/* Packs */
+.copy { display: flex; flex-direction: column; gap: 4px; padding: 8px 8px 12px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.copyhead { display: flex; align-items: center; justify-content: space-between; }
+.check { display: flex; align-items: center; gap: 12px; min-height: 44px; font-weight: 700; }
+.check input { width: 20px; height: 20px; accent-color: var(--accent); }
+.exports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.exports img { display: block; width: 100%; border-radius: 12px; }
+.pair { display: flex; flex-direction: column; gap: 8px; }
+.reel { align-self: center; width: min(270px, 70vw); aspect-ratio: 9 / 16; overflow: hidden; border-radius: var(--radius); background: var(--text); }
+.reel canvas, .reel video { display: block; width: 100%; height: 100%; }
+.reel canvas[hidden] { display: none; }
+
+@media (min-width: 700px) {
+  .studio { max-width: 640px; }
+  .addmore { flex-direction: row; }
 }

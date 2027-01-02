@@ -6,7 +6,7 @@ export default function Logo() {
       <span className="mark">
         <Icon name="home" size={20} />
       </span>
-      Housemate
+      Showhome
     </div>
   );
 }

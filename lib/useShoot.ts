@@ -1,0 +1,117 @@
+/** The shoot on screen, and the cleaning of it, which carries on while other screens are open. */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { deletePhoto, savePhoto, showPhoto, toJpeg } from "./photos";
+import { chosenShot, emptyShoot, setCleaned, variantOf, type Picture, type Room, type Shoot } from "./shoot";
+import type { HouseRecord } from "./types";
+import { uid } from "./types";
+
+const DEVICE_KEY = "showhome-shoot";
+/** A demo's shoot stays in its tab. */
+const DEMO_KEY = "showhome-demo-shoot";
+
+/** The data URL or bundled drawing behind a picture. */
+export async function pictureUrl(picture: Picture): Promise<string | undefined> {
+  return picture.url ?? showPhoto(picture.id);
+}
+
+function load(key: string, demoId?: string): Shoot {
+  try {
+    const saved = JSON.parse((demoId ? sessionStorage : localStorage).getItem(key) ?? "null");
+    const shoot = demoId ? (saved?.id === demoId ? saved.shoot : null) : saved;
+    if (Array.isArray(shoot?.rooms)) return shoot as Shoot;
+  } catch {
+    /* unreadable: start fresh */
+  }
+  return emptyShoot();
+}
+
+/** What Gemini is told about a room, from the records made of it. */
+export function roomFacts(room: Room, records: HouseRecord[]) {
+  const here = records.filter((r) => r.room.toLowerCase() === room.name.toLowerCase());
+  return {
+    room: room.name,
+    // Fixed things that must still be there afterwards.
+    keep: here.filter((r) => r.kind !== "place").map((r) => r.name),
+    defects: here.flatMap((r) => r.issues?.map((i) => i.title) ?? []),
+  };
+}
+
+export function useShoot(account?: string, demoId?: string) {
+  const key = demoId ? DEMO_KEY : account ? `${DEVICE_KEY}:${account}` : DEVICE_KEY;
+  const [shoot, setShoot] = useState<Shoot | null>(null);
+  const latest = useRef<Shoot | null>(null);
+  /** "shot:variant" for each picture being made. */
+  const [busy, setBusy] = useState<string[]>([]);
+  const running = useRef(new Set<string>());
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    // Storage only exists in the browser, so load after the first render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setShoot(load(key, demoId));
+  }, [key, demoId]);
+
+  useEffect(() => {
+    latest.current = shoot;
+    if (!shoot) return;
+    try {
+      if (demoId) sessionStorage.setItem(key, JSON.stringify({ id: demoId, shoot }));
+      else localStorage.setItem(key, JSON.stringify(shoot));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [shoot, key, demoId]);
+
+  /** Clean a room's chosen still. Returns false if it failed. */
+  const clean = useCallback(async (room: Room, records: HouseRecord[]): Promise<boolean> => {
+    const shot = chosenShot(room);
+    const variant = variantOf(room);
+    const job = `${shot.id}:${variant}`;
+    if (running.current.has(job)) return true;
+    running.current.add(job);
+    setBusy([...running.current]);
+    setErrors(({ [room.id]: _, ...rest }) => rest);
+    try {
+      const source = await pictureUrl(shot);
+      if (!source) throw new Error("That photo is no longer on this device.");
+      const [head, imageBase64] = (await toJpeg(source)).split(",");
+      const res = await fetch("/api/clean", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...roomFacts(room, records),
+          imageBase64,
+          mimeType: head.slice(5, head.indexOf(";")),
+          mode: room.mode,
+          style: room.style,
+        }),
+      }).catch(() => null);
+      const data = await res?.json().catch(() => null);
+      if (!res?.ok || !data?.imageBase64) throw new Error(data?.error ?? "Couldn’t clean that photo. Please try again.");
+
+      const id = uid();
+      await savePhoto(id, `data:${data.mimeType};base64,${data.imageBase64}`).catch(() => {
+        throw new Error("Couldn’t save the picture on this device. Free some space and try again.");
+      });
+      const current = latest.current;
+      const still = current?.rooms.flatMap((r) => r.shots).find((s) => s.id === shot.id);
+      if (!current || !still) {
+        await deletePhoto(id).catch(() => {});
+        return true;
+      }
+      const old = still.cleaned[variant];
+      if (old && !old.url) deletePhoto(old.id).catch(() => {});
+      latest.current = setCleaned(current, shot.id, variant, { id });
+      setShoot((s) => s && setCleaned(s, shot.id, variant, { id }));
+      return true;
+    } catch (err) {
+      setErrors((e) => ({ ...e, [room.id]: (err as Error).message }));
+      return false;
+    } finally {
+      running.current.delete(job);
+      setBusy([...running.current]);
+    }
+  }, []);
+
+  return { shoot, setShoot, busy, errors, clean };
+}

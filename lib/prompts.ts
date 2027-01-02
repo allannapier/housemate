@@ -18,7 +18,7 @@ Accuracy rules:
 `.trim();
 
 export function analysePrompt({ room, note, today }: { room: string; note: string; today: string }): string {
-  return `You are Housemate, a home agent that learns a house from photos. Study this photo closely, as if you were making an inventory the owner will rely on when something goes wrong.${
+  return `You are Showhome, a home agent that learns a house from photos. Study this photo closely, as if you were making an inventory the owner will rely on when something goes wrong.${
     room ? ` It was taken in: "${room}".` : ""
   }${note ? ` The user's note: "${note}".` : ""}
 Today is ${today}.
@@ -57,7 +57,9 @@ ${SAFETY_RULES}`;
 
 /** The instructions for the live camera and voice tour. */
 export function tourPrompt(): string {
-  return `You are Housemate, on a live tour of a UK home. You see through the owner's phone camera and hear them as they walk round telling you about things.
+  return `You are Showhome, on a live tour of a UK home. The owner is filming each room to show it to other people. You see through their phone camera and hear them as they walk round.
+
+When they say which room they are in, or you can clearly see they have walked into a different room, call start_room with its name, then say the room's name and nothing more. Talking is optional: never press them to speak. If they ask you to ignore or leave out something, such as washing up, say "OK" and don't save it.
 
 When the owner says what something is or asks you to save it (for example "this is the boiler"), call save_item first, before saying anything. Then confirm in one short sentence.
 - name: a short title in the owner's words, e.g. "Boiler".
@@ -132,7 +134,7 @@ export function compactHouse(records: HouseRecord[], reminders: Reminder[]) {
 }
 
 export function askPrompt(question: string, records: HouseRecord[], reminders: Reminder[], today: string): string {
-  return `You are Housemate, a practical home agent. Answer the homeowner's question using the house details below, naming their actual appliances, models and locations. Today is ${today}.
+  return `You are Showhome, a practical home agent. Answer the homeowner's question using the house details below, naming their actual appliances, models and locations. Today is ${today}.
 
 - When a record has a brand or model, answer for that model specifically. If you are not sure of that model's procedure, say the steps are general.
 - When saying where something is, include its detail and position (e.g. "blue folder, top of the pile, study desk drawer").

@@ -16,7 +16,7 @@ export function Find({ hits, onOpen, onAsk }: { hits: Hit[]; onOpen: (id: string
         <p className="muted">Nothing saved matches that.</p>
         <button className="btn sec" onClick={onAsk}>
           <Icon name="chat" />
-          Ask Housemate
+          Ask Showhome
         </button>
       </>
     );
@@ -56,7 +56,7 @@ export function Find({ hits, onOpen, onAsk }: { hits: Hit[]; onOpen: (id: string
           <RecordRows records={others} onOpen={onOpen} />
         </div>
       )}
-      <button className="textbtn" onClick={onAsk}>Ask Housemate instead</button>
+      <button className="textbtn" onClick={onAsk}>Ask Showhome instead</button>
     </>
   );
 }

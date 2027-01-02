@@ -5,9 +5,9 @@ import "./globals.css";
 const nunito = Nunito({ subsets: ["latin"], weight: ["400", "600", "700", "800"], variable: "--font-nunito" });
 
 export const metadata: Metadata = {
-  title: "Housemate — snap it now, find it later",
+  title: "Showhome — film it as it is, show it at its best",
   description:
-    "Photograph a drawer, the boiler or the fuse box. Housemate reads the photo and remembers what’s there.",
+    "Film your home. Showhome tidies each room with AI for a listing or a room tour, without hiding the house.",
 };
 
 export const viewport: Viewport = { themeColor: "#f4f6fb" };

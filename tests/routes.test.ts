@@ -214,10 +214,14 @@ test("a tour token is single use, short lived and locked to the whole session", 
   const declared = setup.tools[0].functionDeclarations;
   assert.deepEqual(
     declared.map((d: { name: string; behavior: string }) => [d.name, d.behavior]),
-    [["save_item", "BLOCKING"], ["update_item", "BLOCKING"]]
+    [
+      ["start_room", "BLOCKING"],
+      ["save_item", "BLOCKING"],
+      ["update_item", "BLOCKING"],
+    ]
   );
-  assert.deepEqual(declared[0].parameters.properties.kind.enum, ["place", "appliance", "utility"]);
-  assert.deepEqual(declared[1].parameters.required, ["number"]);
+  assert.deepEqual(declared[1].parameters.properties.kind.enum, ["place", "appliance", "utility"]);
+  assert.deepEqual(declared[2].parameters.required, ["number"]);
 });
 
 test("the tour model can be changed", async () => {

@@ -23,6 +23,8 @@ interface Props {
   savedNote: string;
   /** Sign out, or leave the demo. */
   account: React.ReactNode;
+  /** Back to the rooms being shown. */
+  onRooms: () => void;
   query: string;
   asked: Asked | null;
   filter: string;
@@ -68,8 +70,8 @@ export default function HomeScreen(p: Props) {
     <div className="screen home">
       <header className="top">
         <Logo />
-        {(p.home.example || !!reminders.length || !!p.account) && (
-          <div className="actions">
+        <div className="actions">
+            <button className="textbtn" onClick={p.onRooms}>Rooms</button>
             {!!reminders.length && (
               <button className="iconbtn" aria-label="Reminders" onClick={p.onReminders}>
                 <Icon name="bell" />
@@ -81,8 +83,7 @@ export default function HomeScreen(p: Props) {
             ) : (
               p.account
             )}
-          </div>
-        )}
+        </div>
         <form className="search" role="search" onSubmit={submit}>
           <Icon name="search" />
           <input

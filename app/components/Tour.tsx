@@ -17,12 +17,16 @@ import {
   videoMessage,
   type Capture,
 } from "@/lib/live";
+import { filmedRooms, nameRoom, offer, pin, wouldKeep, type FilmedRoom } from "@/lib/frames";
+import { ROOM_NAMES } from "@/lib/shoot";
 import GeminiNote from "./GeminiNote";
 import Icon from "./Icon";
 
 const TOUR_LIMIT = 9 * 60_000;
 const SETUP_LIMIT = 20_000;
 const FRAME_EDGE = 1024;
+/** Room stills are kept bigger than what is sent to the live model. */
+const STILL_EDGE = 2048;
 /** One frame a second, so the still is the sharpest of the last few seconds. */
 const RECENT_FRAMES = 4;
 
@@ -31,6 +35,8 @@ const NO_START = "Couldn’t start the tour. Please try again.";
 interface Events {
   live: () => void;
   caption: (text: string) => void;
+  /** The room being filmed has been named. */
+  room: (name: string) => void;
   /** Everything captured so far, after a change. */
   things: (things: Capture[]) => void;
   /** The tour stopped by itself, not because stop() was called. */
@@ -71,6 +77,18 @@ function openSession(video: HTMLVideoElement, on: Events) {
   const canvas = document.createElement("canvas");
   const small = document.createElement("canvas");
   const frames: { url: string; score: number }[] = [];
+  const full = document.createElement("canvas");
+  let rooms: FilmedRoom[] = [];
+
+  /** The camera's view now, at the size room stills are kept. */
+  function fullStill(): string {
+    const { videoWidth, videoHeight } = video;
+    const scale = Math.min(1, STILL_EDGE / Math.max(videoWidth, videoHeight));
+    full.width = Math.round(videoWidth * scale);
+    full.height = Math.round(videoHeight * scale);
+    full.getContext("2d")!.drawImage(video, 0, 0, full.width, full.height);
+    return full.toDataURL("image/jpeg", 0.9);
+  }
 
   function hush() {
     queued.forEach((source) => source.stop());
@@ -123,8 +141,12 @@ function openSession(video: HTMLVideoElement, on: Events) {
     small.height = Math.round((320 * canvas.height) / canvas.width);
     const context = small.getContext("2d", { willReadFrequently: true })!;
     context.drawImage(canvas, 0, 0, small.width, small.height);
-    frames.push({ url, score: sharpness(context.getImageData(0, 0, small.width, small.height).data, small.width) });
+    const score = sharpness(context.getImageData(0, 0, small.width, small.height).data, small.width);
+    frames.push({ url, score });
     if (frames.length > RECENT_FRAMES) frames.shift();
+    const at = Date.now();
+    // Encoding a big still is work, so only when it will be kept.
+    if (wouldKeep(rooms, log.room, score, at)) rooms = offer(rooms, log.room, { url: fullStill(), score, at });
 
     // On a slow connection, drop frames rather than let the voice fall behind.
     if ((socket?.bufferedAmount ?? 0) < 1_000_000) send(videoMessage(url.split(",")[1]));
@@ -144,6 +166,22 @@ function openSession(video: HTMLVideoElement, on: Events) {
     playAt += buffer.duration;
     queued.add(source);
     source.onended = () => queued.delete(source);
+  }
+
+  function changeLog(next: typeof log) {
+    const moved = next.room !== log.room;
+    log = next;
+    if (!moved) return;
+    if (log.room) rooms = nameRoom(rooms, log.room);
+    on.room(log.room);
+  }
+
+  /** The shutter button. Returns the room the view was kept for. */
+  function shutter(): string {
+    if (!ready || !video.videoWidth) return "";
+    const kept = pin(rooms, log.room, { url: fullStill(), score: 0, at: Date.now() });
+    rooms = kept.rooms;
+    return kept.name;
   }
 
   function receive(raw: string) {
@@ -167,12 +205,12 @@ function openSession(video: HTMLVideoElement, on: Events) {
     if (message.calls.length) {
       const still = [...frames].sort((a, b) => b.score - a.score)[0]?.url;
       const done = runCalls(log, message.calls, still);
-      log = done.log;
+      changeLog(done.log);
       on.things(log.things);
       send(done.reply);
     }
     if (message.cancelled.length) {
-      log = cancelCalls(log, message.cancelled);
+      changeLog(cancelCalls(log, message.cancelled));
       on.things(log.things);
     }
     if (message.goAway) fail("Google ended the session.");
@@ -182,7 +220,7 @@ function openSession(video: HTMLVideoElement, on: Events) {
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       });
     } catch (err) {
       fail(cameraError(err));
@@ -250,12 +288,23 @@ function openSession(video: HTMLVideoElement, on: Events) {
     fail(NO_START);
   });
 
-  return { stop };
+  return { stop, shutter, rooms: () => filmedRooms(rooms) };
+}
+
+/** A room as filmed, waiting to be checked. */
+export interface Filmed {
+  id: string;
+  name: string;
+  urls: string[];
+  /** Which of the stills to use. */
+  chosen: number;
 }
 
 interface Props {
   /** What has been captured and not yet saved. Held by the page, so the back button can't lose it. */
   things: Capture[];
+  rooms: Filmed[];
+  onRooms: (rooms: Filmed[]) => void;
   saving: boolean;
   /** Why saving failed. */
   error: string | null;
@@ -266,12 +315,14 @@ interface Props {
   onClose: () => void;
 }
 
-export default function Tour({ things, saving, error, onThings, onStart, onSave, onClose }: Props) {
+export default function Tour({ things, rooms, saving, error, onThings, onRooms, onStart, onSave, onClose }: Props) {
   const [phase, setPhase] = useState<"intro" | "starting" | "live" | "ended">("intro");
   const [why, setWhy] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
   const video = useRef<HTMLVideoElement>(null);
-  const session = useRef<{ stop: () => void } | null>(null);
+  const session = useRef<ReturnType<typeof openSession> | null>(null);
+  const [room, setRoom] = useState("");
+  const [kept, setKept] = useState("");
   const running = useRef(false);
   const wasLive = useRef(false);
 
@@ -280,6 +331,11 @@ export default function Tour({ things, saving, error, onThings, onStart, onSave,
     if (!running.current) return;
     running.current = false;
     session.current?.stop();
+    if (wasLive.current && session.current) {
+      onRooms(
+        session.current.rooms().map((r) => ({ id: r.name, name: r.name, urls: r.frames.map((f) => f.url), chosen: 0 }))
+      );
+    }
     setWhy(reason);
     setPhase(wasLive.current ? "ended" : "intro");
     // Back has already left the entry Start added; otherwise remove it. Not at once,
@@ -304,6 +360,9 @@ export default function Tour({ things, saving, error, onThings, onStart, onSave,
   function start() {
     onStart();
     onThings([]);
+    onRooms([]);
+    setRoom("");
+    setKept("");
     running.current = true;
     wasLive.current = false;
     setWhy(null);
@@ -316,6 +375,7 @@ export default function Tour({ things, saving, error, onThings, onStart, onSave,
           setPhase("live");
         },
         caption: setCaption,
+        room: setRoom,
         things: onThings,
         ended: finish,
       });
@@ -326,6 +386,12 @@ export default function Tour({ things, saving, error, onThings, onStart, onSave,
 
   const active = phase === "starting" || phase === "live";
   const review = phase === "ended";
+  const changeRoom = (id: string, patch: Partial<Filmed>) =>
+    onRooms(rooms.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const takePhoto = () => {
+    const to = session.current?.shutter();
+    if (to) setKept(`Kept a photo of ${to}.`);
+  };
   const change = (number: number, patch: Partial<Capture>) =>
     onThings(things.map((t) => (t.number === number ? { ...t, ...patch } : t)));
 
@@ -336,9 +402,17 @@ export default function Tour({ things, saving, error, onThings, onStart, onSave,
         <div className="tour-over">
           {phase === "starting" && <p className="caption" role="status">Connecting to Gemini…</p>}
           {phase === "live" && (
-            <p className="caption" aria-live="polite">{caption || "Point at something and say what it is."}</p>
+            <p className="caption" aria-live="polite">
+              {caption || "Say which room you’re in, or tap Take photo. Hold the phone sideways."}
+            </p>
           )}
+          {room && <p className="filming">Filming: {room}</p>}
+          {kept && <p className="filming" role="status">{kept}</p>}
           <SavedList things={things} />
+          <button className="btn sec" onClick={takePhoto} disabled={phase !== "live"}>
+            <Icon name="camera" />
+            Take photo
+          </button>
           <button className="btn" onClick={() => finish(null)}>End tour</button>
         </div>
       </div>
@@ -349,69 +423,129 @@ export default function Tour({ things, saving, error, onThings, onStart, onSave,
             <button className="iconbtn" aria-label="Close" onClick={onClose}>
               <Icon name="close" />
             </button>
-            <h2>{review ? "Check and save" : "Tour my home"}</h2>
+            <h2>{review ? "Check and save" : "Film my home"}</h2>
             <span className="iconbtn" aria-hidden />
           </header>
           <main>
             {why && <p className="error" role="alert">{why}</p>}
             {!review ? (
               <>
-                <p>Walk round and say what things are, like “this is the boiler”.</p>
-                <p className="muted">Your camera and voice go to Google while the tour runs.</p>
+                <p>Walk room to room. Talking is optional: “this is the kitchen”.</p>
+                <p className="muted">
+                  Your camera and voice go to Google while you film. Room photos stay on this phone until you clean them.
+                </p>
                 <GeminiNote>Live tour by Gemini</GeminiNote>
               </>
-            ) : things.length ? (
-              <ul className="list" aria-label="Things to save">
-                {things.map((thing) => (
-                  <li className="row capture" key={thing.number}>
-                    <span className="thumb">
-                      {thing.still ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img className="cover" src={thing.still} alt={thing.name} />
-                      ) : (
-                        <span className="noimg">
-                          <Icon name="camera" />
-                        </span>
-                      )}
-                    </span>
-                    <div className="fact">
-                      <input
-                        aria-label="Name"
-                        placeholder="Name"
-                        maxLength={80}
-                        value={thing.name}
-                        onChange={(e) => change(thing.number, { name: e.target.value })}
-                      />
-                      <input
-                        className="small"
-                        aria-label="Room"
-                        placeholder="Room"
-                        maxLength={60}
-                        value={thing.room}
-                        onChange={(e) => change(thing.number, { room: e.target.value })}
-                      />
-                      {(thing.location || thing.note) && (
-                        <span className="muted small">{[thing.location, thing.note].filter(Boolean).join(" · ")}</span>
-                      )}
-                    </div>
-                    <button
-                      className="iconbtn muted"
-                      aria-label={`Remove ${thing.name || "item"}`}
-                      onClick={() => onThings(things.filter((t) => t.number !== thing.number))}
-                    >
-                      <Icon name="close" size={20} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
+            ) : !things.length && !rooms.length ? (
               <p className="muted">Nothing to save.</p>
+            ) : (
+              <>
+                {!!rooms.length && (
+                  <ul className="filmed" aria-label="Rooms to save">
+                    {rooms.map((r) => (
+                      <li className="room" key={r.id}>
+                        <div className="roomhead">
+                          <input
+                            className="roomname"
+                            aria-label="Room name"
+                            list="filmed-names"
+                            maxLength={60}
+                            value={r.name}
+                            onChange={(e) => changeRoom(r.id, { name: e.target.value })}
+                          />
+                          <button
+                            className="iconbtn muted"
+                            aria-label={`Remove ${r.name || "room"}`}
+                            onClick={() => onRooms(rooms.filter((o) => o.id !== r.id))}
+                          >
+                            <Icon name="close" size={20} />
+                          </button>
+                        </div>
+                        <div className="compare">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={r.urls[r.chosen]} alt={`${r.name} photo`} />
+                        </div>
+                        {r.urls.length > 1 && (
+                          <div className="shots">
+                            {r.urls.map((url, i) => (
+                              <button
+                                key={i}
+                                className={`shot ${i === r.chosen ? "on" : ""}`}
+                                aria-label={`Use shot ${i + 1}`}
+                                aria-pressed={i === r.chosen}
+                                onClick={() => changeRoom(r.id, { chosen: i })}
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img className="cover" src={url} alt="" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <datalist id="filmed-names">
+                  {ROOM_NAMES.map((n) => (
+                    <option key={n} value={n} />
+                  ))}
+                </datalist>
+                {!!things.length && (
+                    <ul className="list" aria-label="Things to save">
+                      {things.map((thing) => (
+                        <li className="row capture" key={thing.number}>
+                          <span className="thumb">
+                            {thing.still ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img className="cover" src={thing.still} alt={thing.name} />
+                            ) : (
+                              <span className="noimg">
+                                <Icon name="camera" />
+                              </span>
+                            )}
+                          </span>
+                          <div className="fact">
+                            <input
+                              aria-label="Name"
+                              placeholder="Name"
+                              maxLength={80}
+                              value={thing.name}
+                              onChange={(e) => change(thing.number, { name: e.target.value })}
+                            />
+                            <input
+                              className="small"
+                              aria-label="Room"
+                              placeholder="Room"
+                              maxLength={60}
+                              value={thing.room}
+                              onChange={(e) => change(thing.number, { room: e.target.value })}
+                            />
+                            {(thing.location || thing.note) && (
+                              <span className="muted small">{[thing.location, thing.note].filter(Boolean).join(" · ")}</span>
+                            )}
+                          </div>
+                          <button
+                            className="iconbtn muted"
+                            aria-label={`Remove ${thing.name || "item"}`}
+                            onClick={() => onThings(things.filter((t) => t.number !== thing.number))}
+                          >
+                            <Icon name="close" size={20} />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                )}
+              </>
             )}
             {error && <p className="error" role="alert">{error}</p>}
           </main>
           <footer className="dock">
-            {review && things.length ? (
-              <button className="btn" onClick={onSave} disabled={saving || things.some((t) => !t.name.trim())}>
+            {review && (things.length || rooms.length) ? (
+              <button
+                className="btn"
+                onClick={onSave}
+                disabled={saving || things.some((t) => !t.name.trim()) || rooms.some((r) => !r.name.trim())}
+              >
                 <Icon name="check" />
                 Save all
               </button>

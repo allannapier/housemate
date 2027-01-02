@@ -1,0 +1,135 @@
+/**
+ * A shoot: the rooms being shown, the stills taken of each and their cleaned versions.
+ * It stays on the device; the pictures are in IndexedDB (lib/photos.ts).
+ */
+import { uid } from "./types";
+
+export type Mode = "tidy" | "staged";
+export type Style = "bright" | "cosy" | "scandi";
+export const STYLES: { id: Style; label: string }[] = [
+  { id: "bright", label: "Bright & minimal" },
+  { id: "cosy", label: "Cosy" },
+  { id: "scandi", label: "Scandinavian" },
+];
+/** One cleaned result is kept for each of these, so only Regenerate costs again. */
+export type Variant = "tidy" | `staged:${Style}`;
+
+export interface Picture {
+  /** The photo's id in IndexedDB. */
+  id: string;
+  /** Bundled artwork for the example, used instead. */
+  url?: string;
+}
+
+export interface Shot extends Picture {
+  cleaned: Partial<Record<Variant, Picture>>;
+}
+
+export interface Room {
+  id: string;
+  name: string;
+  /** In the order the rooms' stills are offered. */
+  shots: Shot[];
+  /** The still in use. */
+  chosen: string;
+  mode: Mode;
+  style: Style;
+}
+
+export interface Shoot {
+  example: boolean;
+  rooms: Room[];
+}
+
+export const emptyShoot = (): Shoot => ({ example: false, rooms: [] });
+
+export const newShot = (id = uid()): Shot => ({ id, cleaned: {} });
+
+export const newRoom = (name: string, shots: Shot[], chosen = shots[0].id): Room => ({
+  id: uid(),
+  name,
+  shots,
+  chosen,
+  mode: "tidy",
+  style: "bright",
+});
+
+export const chosenShot = (room: Room): Shot => room.shots.find((s) => s.id === room.chosen) ?? room.shots[0];
+export const variantOf = (room: Room): Variant => (room.mode === "tidy" ? "tidy" : `staged:${room.style}`);
+export const cleanedOf = (room: Room): Picture | undefined => chosenShot(room).cleaned[variantOf(room)];
+
+const AUTO_NAME = /^Room \d+$/;
+export const isAutoName = (name: string) => AUTO_NAME.test(name);
+
+/** The next unused "Room 3". */
+export function autoName(taken: string[]): string {
+  let n = 1;
+  while (taken.includes(`Room ${n}`)) n++;
+  return `Room ${n}`;
+}
+
+/** The names people tend to want, offered when renaming. */
+export const ROOM_NAMES = ["Kitchen", "Living room", "Bedroom", "Bathroom", "Dining room", "Hall", "Study", "Garden"];
+
+/**
+ * Add what was filmed or uploaded. Filming a room that is already there retakes it: the new
+ * stills join it and the first of them is used. The example makes way for real rooms.
+ */
+export function addRooms(shoot: Shoot, added: Room[]): Shoot {
+  if (!added.length) return shoot;
+  const rooms = shoot.example ? [] : [...shoot.rooms];
+  for (const room of added) {
+    const at = rooms.findIndex((r) => !isAutoName(r.name) && r.name.toLowerCase() === room.name.toLowerCase());
+    if (at >= 0) {
+      rooms[at] = { ...rooms[at], shots: [...room.shots, ...rooms[at].shots], chosen: room.chosen };
+    } else {
+      const name = isAutoName(room.name) ? autoName(rooms.map((r) => r.name)) : room.name;
+      rooms.push({ ...room, name });
+    }
+  }
+  return { example: false, rooms };
+}
+
+export const changeRoom = (shoot: Shoot, id: string, change: (room: Room) => Room): Shoot => ({
+  ...shoot,
+  rooms: shoot.rooms.map((r) => (r.id === id ? change(r) : r)),
+});
+
+export function moveRoom(shoot: Shoot, id: string, by: -1 | 1): Shoot {
+  const from = shoot.rooms.findIndex((r) => r.id === id);
+  const to = from + by;
+  if (from < 0 || to < 0 || to >= shoot.rooms.length) return shoot;
+  const rooms = [...shoot.rooms];
+  [rooms[from], rooms[to]] = [rooms[to], rooms[from]];
+  return { ...shoot, rooms };
+}
+
+/** Put a cleaned picture on the still it was made from, wherever that still is now. */
+export function setCleaned(shoot: Shoot, shotId: string, variant: Variant, picture: Picture): Shoot {
+  return {
+    ...shoot,
+    rooms: shoot.rooms.map((room) => ({
+      ...room,
+      shots: room.shots.map((s) => (s.id === shotId ? { ...s, cleaned: { ...s.cleaned, [variant]: picture } } : s)),
+    })),
+  };
+}
+
+/** Every stored photo a room holds, for deleting with it. */
+export const photoIds = (room: Room): string[] =>
+  room.shots.flatMap((s) => [s, ...Object.values(s.cleaned)]).flatMap((p) => (p.url ? [] : [p.id]));
+
+const art = (name: string) => `/example/${name}.svg`;
+
+/** A made-up messy home, shown before and after. Its pictures are drawings, and say so. */
+export function exampleShoot(): Shoot {
+  const room = (name: string, file: string): Room => {
+    const shot: Shot = {
+      id: `ex-${file}`,
+      url: art(`${file}-before`),
+      cleaned: { tidy: { id: `ex-${file}-tidy`, url: art(`${file}-after`) } },
+    };
+    return { ...newRoom(name, [shot]), id: `ex-room-${file}` };
+  };
+  return { example: true, rooms: [room("Kitchen", "kitchen"), room("Bedroom", "bedroom")] };
+}

@@ -143,3 +143,54 @@ export function geminiFailure(err: unknown, fallback: string): { error: string; 
     ? { error: "Gemini is busy right now. Wait a minute and try again.", status: 429 }
     : { error: fallback, status: 502 };
 }
+
+/** Image editing models to try, in order. A key may not have the newest. */
+const IMAGE_MODELS = ["gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3.1-flash-image"];
+
+export function geminiImageModels(): string[] {
+  const set = process.env.GEMINI_IMAGE_MODEL?.trim();
+  return set ? [set] : IMAGE_MODELS;
+}
+
+interface Interaction {
+  steps?: { type?: string; content?: { type?: string; data?: string; mime_type?: string }[] }[];
+}
+
+/**
+ * Edit a photo with a Gemini image model. Google is asked not to store the exchange.
+ * The output keeps the input's shape unless told otherwise, so none is given.
+ */
+export async function geminiImage(prompt: string, image: { data: string; mimeType: string }) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("GEMINI_API_KEY is not set");
+
+  const models = geminiImageModels();
+  let res: Response | undefined;
+  let model = "";
+  for (model of models) {
+    res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key, "Api-Revision": "2026-05-20" },
+      body: JSON.stringify({
+        model,
+        store: false,
+        input: [
+          { type: "text", text: prompt },
+          { type: "image", mime_type: image.mimeType, data: image.data },
+        ],
+        response_format: { type: "image", mime_type: "image/jpeg", image_size: "2K" },
+      }),
+      signal: AbortSignal.timeout(90_000),
+    });
+    if (res.status !== 404) break;
+    console.warn(`No image model ${model} on this key`);
+  }
+  if (!res?.ok) throw await failure(res!);
+
+  const out = ((await res.json()) as Interaction).steps
+    ?.filter((s) => s.type === "model_output")
+    .flatMap((s) => s.content ?? [])
+    .find((c) => c.type === "image" && c.data);
+  if (!out?.data) throw new Error(`${model} returned no picture`);
+  return { data: out.data, mimeType: out.mime_type ?? "image/jpeg", model };
+}

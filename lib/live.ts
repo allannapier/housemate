@@ -26,6 +26,8 @@ const FIELDS = {
   note: { type: "STRING", description: "One other thing worth remembering" },
 };
 
+const ROOM_FIELD = { room: { type: "STRING", description: "The room, e.g. Kitchen" } };
+
 const declare = (name: string, description: string, properties: object, required: string[]) => ({
   name,
   description,
@@ -48,6 +50,7 @@ export function sessionSetup(model: string) {
     tools: [
       {
         functionDeclarations: [
+          declare("start_room", "The owner is now filming a different room.", ROOM_FIELD, ["room"]),
           declare("save_item", "Save one thing the owner has pointed out in their home.", FIELDS, ["name", "kind"]),
           declare(
             "update_item",
@@ -130,11 +133,15 @@ export interface Log {
   things: Capture[];
   /** The last number handed out. */
   last: number;
+  /** The room being filmed, if one has been said. */
+  room: string;
   /** By call id: the values a call replaced, or no values for a save. */
-  undo: Record<string, { number: number; before?: Partial<Thing> }>;
+  undo: Record<string, Undo>;
 }
 
-export const newLog = (): Log => ({ things: [], last: 0, undo: {} });
+type Undo = { number: number; before?: Partial<Thing> } | { room: string };
+
+export const newLog = (): Log => ({ things: [], last: 0, room: "", undo: {} });
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
@@ -161,12 +168,21 @@ function fieldsFrom(args: Record<string, unknown>): Partial<Thing> {
  * before it speaks. `still` is kept with anything saved; a correction keeps the first one.
  */
 export function runCalls(log: Log, calls: Call[], still?: string): { log: Log; reply: string } {
-  let { things, last } = log;
+  let { things, last, room } = log;
   const undo = { ...log.undo };
 
   const functionResponses = calls.map(({ id, name, args }) => {
     let response: object = { error: "There is no such function." };
-    if (name === "save_item") {
+    if (name === "start_room") {
+      const said = roomName(str(args.room, 60));
+      if (said) {
+        undo[id] = { room };
+        room = said;
+        response = { result: "filming", room };
+      } else {
+        response = { error: "Say which room it is." };
+      }
+    } else if (name === "save_item") {
       const thing: Capture = {
         name: "New item",
         kind: "place",
@@ -179,6 +195,7 @@ export function runCalls(log: Log, calls: Call[], still?: string): { log: Log; r
       };
       things = [...things, thing];
       undo[id] = { number: thing.number };
+      room ||= thing.room;
       response = { result: "saved", number: thing.number, name: thing.name };
     } else if (name === "update_item") {
       const old = things.find((t) => t.number === Number(args.number));
@@ -202,21 +219,25 @@ export function runCalls(log: Log, calls: Call[], still?: string): { log: Log; r
     return { id, name, response };
   });
 
-  return { log: { things, last, undo }, reply: JSON.stringify({ toolResponse: { functionResponses } }) };
+  return { log: { things, last, room, undo }, reply: JSON.stringify({ toolResponse: { functionResponses } }) };
 }
 
 /** Gemini has withdrawn these calls: drop what they saved and put back what they changed. */
 export function cancelCalls(log: Log, ids: string[]): Log {
-  let { things } = log;
+  let { things, room } = log;
   // Newest first, so that the oldest values are the ones left.
   for (const id of [...ids].reverse()) {
     const done = log.undo[id];
     if (!done) continue;
+    if ("room" in done) {
+      room = done.room;
+      continue;
+    }
     things = done.before
       ? things.map((t) => (t.number === done.number ? { ...t, ...done.before } : t))
       : things.filter((t) => t.number !== done.number);
   }
-  return { ...log, things };
+  return { ...log, things, room };
 }
 
 export function toBase64(bytes: Uint8Array): string {
