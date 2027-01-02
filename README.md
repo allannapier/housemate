@@ -22,9 +22,11 @@ Hackathon** (deadline 11 January 2027, 07:59 GMT).
    (Bright & minimal, Cosy or Scandinavian). A slider compares before and after.
    Each result is kept, so only **Regenerate** costs another picture.
 3. **Remodel** — on any room, say what you would change: a new sofa, paint, a
-   floor, an extension. Changes build on each other and can be undone. **Shop for
-   it** shows real products with pictures and prices ([shop results](#shop-results)):
-   **Try it** draws one into the room, and the design keeps its buy link. You can
+   floor, an extension. Changes build on each other and can be undone. **Find it,
+   or paste a link** shows real products with pictures and prices
+   ([shop results](#shop-results)): **Try it** draws one into the room, and the
+   design keeps its buy link. Paste the link to a product you have, there or in
+   the change box ("put <link> under the window"), and it is read and drawn in. You can
    also add your own photo or screenshot of a product; if you only name it, Gemini
    may look it up with Google image search, and the search suggestions and sources
    are shown. Saying "put a grey sofa
@@ -47,11 +49,16 @@ says so and links to Google Shopping.
 
 - Each result shows the cheapest in-stock shop **that pays commission**, or the
   cheapest if none does. Prices are as they were when found.
+- A pasted link is read by Channel3's [URL lookup](https://channel3.ai/docs/guides/url-lookup),
+  so our server never fetches an address a visitor typed. The link kept is the
+  visitor's own shop's (Channel3's buy link for it where there is one), never a
+  cheaper shop's. A price is shown only if that shop's is known. Some pages can't
+  be read; the app then asks for a screenshot.
 - Results come from the visitor's country where Channel3 has it, otherwise the UK.
 - The commission note sits by the links, which Channel3's terms and UK advertising
   rules ask for, and the links are marked `rel="sponsored"` for search engines.
 - Channel3 gives 1,000 free searches a month, then charges $0.007 each once a card
-  is added. Daily caps: 20 for a visitor, 100 for all visitors together.
+  is added. A link costs the same as a search. Daily caps, for both together: 20 for a visitor, 100 for all visitors together.
 
 ## Cleaning rules
 
@@ -171,7 +178,7 @@ Gemini is called from server-side route handlers, and in the tour directly from 
 | `POST /api/lookup` | Only when you tap **Look it up online** on a product card. Sends that photo, make, model and what was read to Gemini with the **Google Search** tool: likely models, specs, manual, error codes, common faults and recalls. Shown as written, with sources and Google's search suggestions, and kept on the card only if you choose. |
 | `POST /api/clean` | Sends one room photo and the cleaning rules to a Gemini image model through the **Interactions API**, with `store: false`, and returns the edited photo. Nothing is kept on the server. Refused to other sites' pages. |
 | `POST /api/remodel` | Sends a room photo, the change asked for and up to three pictures of the item to a Gemini image model. With no item pictures it turns on Google Search (web and image), and retries without it if the key refuses. `store: false`; counts against the cleaning cap. |
-| `POST /api/shop`, `GET /api/shop/picture` | Not Gemini: product search through Channel3, and the chosen product's picture so it can be sent with a remodel. Only pictures a search signed are fetched. |
+| `POST /api/shop`, `/api/shop/link`, `GET /api/shop/picture` | Not Gemini: product search and link lookup through Channel3, and the chosen product's picture so it can be sent with a remodel. Only pictures a search or lookup signed are fetched. |
 | `POST /api/listing` | Sends room names, appliance names and your note to Gemini and gets listing copy back with a response schema. Nothing from drawers or documents, and no stopcock or key locations. |
 | `POST /api/tour/token` | Only for filming. Creates a single-use token, good for 10 minutes, with the model, instructions and the `start_room`, `save_item`, `update_item`, `clean_photo` and `remodel_photo` functions locked into it. The browser uses it to connect to the Gemini **Live API**, sending the microphone and one camera frame a second, and plays the spoken replies. Refused to other sites' pages, and limited to 5 a minute for each visitor. |
 | `POST /api/ask` | Sends the question and the house details (no photos) to Gemini, which answers from them with steps, urgency, when to call a professional, a cost estimate and the records it used. |
@@ -205,9 +212,9 @@ homes (see [Saved homes](#saved-homes)).
 Cleaning sends the chosen photo of that room to Google, and remodelling sends the
 photo, what you typed and any item pictures (asking for either on the tour sends a
 still straight away, before anything is saved). A remodel without item pictures may
-send a Google search. **Shop for it** sends only the words searched for to
-Channel3, which may show them to the shops in the results; trying a product sends
-its picture to Google with the room. Writing a listing sends
+send a Google search. **Find it** sends only the words searched for, or the link
+pasted, to Channel3, which may show them to the shops in the results and reads the
+linked page; trying a product sends its picture to Google with the room. Writing a listing sends
 room and appliance names and your note. Nothing else about the rooms leaves the
 device.
 

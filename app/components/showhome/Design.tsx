@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { download, fileName, renderPhoto } from "@/lib/exportImage";
 import type { Found } from "@/lib/gemini"; // types only: it is server code
 import { itemPhoto } from "@/lib/photos";
+import { findLink, lookUp, productPicture } from "@/lib/productLink";
 import { chosenShot, cleanedOf, MAX_ITEMS, type Product, type Room } from "@/lib/shoot";
 import Icon from "../Icon";
 import Sources from "../Sources";
@@ -43,6 +44,9 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
   const [request, setRequest] = useState("");
   const [items, setItems] = useState<string[]>([]);
   const [problem, setProblem] = useState("");
+  /** A linked product is being fetched, before it is drawn. */
+  const [getting, setGetting] = useState(false);
+  const link = findLink(request);
   /** What was last sent from here, for another go at it. */
   const last = useRef<{ request: string; items: string[]; product?: Product } | null>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -56,14 +60,35 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
     }
   }
 
-  const show = () => send({ request: request.trim(), items }, request.trim());
-
-  /** Draw in a product from the shops, where the box says if it says anything. */
+  /**
+   * Draw in a product, where the box says if it says anything. Words around a link in the box
+   * are the change, with the link standing for the product.
+   */
   function tryProduct(picture: string, product: Product) {
     const typed = request.trim();
-    const where = typed ? `: ${typed}` : ", replacing any like it";
+    const words = link ? typed.replace(link.text, "").trim() : typed;
+    const change = !words
+      ? `Put the ${product.title} in the room, replacing any like it`
+      : link
+        ? typed.replace(link.text, () => `the ${product.title}`)
+        : `Put the ${product.title} in the room: ${words}`;
     stage.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    send({ request: `Put the ${product.title} in the room${where}`.slice(0, 300), items: [picture], product }, typed);
+    send({ request: change.slice(0, 300), items: [picture], product }, typed);
+  }
+
+  async function show() {
+    setProblem("");
+    if (!link) return send({ request: request.trim(), items }, request.trim());
+    setGetting(true);
+    try {
+      const listing = await lookUp(link.url);
+      const picture = await productPicture(listing);
+      const { signature, ...product } = listing;
+      tryProduct(picture, product);
+    } catch (err) {
+      setProblem((err as Error).message);
+    }
+    setGetting(false);
   }
 
   async function addItems(files: File[]) {
@@ -104,10 +129,10 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
               {before && <img src={before} alt={`${name} before`} />}
             </div>
           )}
-          {busy && (
+          {(busy || getting) && (
             <div className="reading" role="status">
               <span className="spinner" />
-              Gemini is drawing your idea…
+              {busy ? "Gemini is drawing your idea…" : "Getting the product…"}
             </div>
           )}
         </div>
@@ -120,7 +145,7 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
                   {d.request}
                   {d.product && (
                     <a href={d.product.url} {...PAID_LINK}>
-                      Buy it: {priceOf(d.product)} at {d.product.shop} ↗
+                      {d.product.price === undefined ? "View it" : `Buy it: ${priceOf(d.product)}`} at {d.product.shop} ↗
                     </a>
                   )}
                 </li>
@@ -128,9 +153,9 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
             </ol>
             {designs.some((d) => d.product) && <p className="muted small">{COMMISSION}</p>}
             <div className="wrapchips">
-              <button className="chip" disabled={busy} onClick={onUndo}>Undo</button>
+              <button className="chip" disabled={busy || getting} onClick={onUndo}>Undo</button>
               {again && (
-                <button className="chip" disabled={busy} onClick={() => onChange(again.request, again.items, true, again.product)}>
+                <button className="chip" disabled={busy || getting} onClick={() => onChange(again.request, again.items, true, again.product)}>
                   Try again
                 </button>
               )}
@@ -146,10 +171,10 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
           <textarea
             id="change"
             className="in"
-            maxLength={300}
             placeholder="e.g. Add a grey corner sofa under the window"
             value={request}
-            onChange={(e) => setRequest(e.target.value)}
+            // A change is kept short, but a link to a product can be very long.
+            onChange={(e) => setRequest(e.target.value.slice(0, findLink(e.target.value) ? 2000 : 300))}
           />
         </div>
         <div className="wrapchips" role="group" aria-label="Ideas">
@@ -160,7 +185,7 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
           ))}
         </div>
 
-        <Shop busy={busy} onTry={tryProduct} />
+        <Shop busy={busy || getting} onTry={tryProduct} />
 
         <div>
           <p className="l">Or add a picture of one</p>
@@ -196,11 +221,11 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
           </div>
         </div>
         <p className="muted small">
-          A design idea, not how the home is, so it stays out of your listing. This photo and what you add go to Google. Shop searches go to Channel3.
+          A design idea, not how the home is, so it stays out of your listing. This photo and what you add go to Google. Shop searches and links go to Channel3.
         </p>
       </main>
       <footer className="dock">
-        <button className="btn" disabled={busy || !request.trim()} onClick={show}>
+        <button className="btn" disabled={busy || getting || !request.trim()} onClick={show}>
           <Icon name="spark" />
           Show me
         </button>

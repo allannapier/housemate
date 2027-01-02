@@ -34,17 +34,17 @@ export interface Picture {
   url?: string;
 }
 
-/** Something found in the shops. */
+/** Something found in the shops, or read from a link the owner pasted. */
 export interface Product {
   id: string;
   title: string;
   image: string;
-  /** As it was when found. */
-  price: number;
-  currency: string;
+  /** As it was when found. A pasted link's shop may not give one. */
+  price?: number;
+  currency?: string;
   /** The shop's address, such as "dfs.co.uk". */
   shop: string;
-  /** The buy link, which pays a commission. */
+  /** The buy link, which may pay a commission. */
   url: string;
 }
 

@@ -312,8 +312,8 @@ test("a sofa is found in the shops, drawn into the room and kept with its buy li
 
   await addRooms(page, 1);
   await room(page, "Room 1").getByRole("button", { name: "Remodel" }).click();
-  await page.getByLabel("Shop for it").fill("green velvet sofa");
-  await page.getByLabel("Shop for it").press("Enter");
+  await page.getByLabel("Find it, or paste a link").fill("green velvet sofa");
+  await page.getByLabel("Find it, or paste a link").press("Enter");
 
   const results = page.getByRole("list", { name: "Shop results" });
   await expect(results.getByRole("listitem")).toContainText("£499");
@@ -341,12 +341,84 @@ test("a sofa is found in the shops, drawn into the room and kept with its buy li
   await expect(kept).toHaveAttribute("rel", /sponsored/);
 });
 
+const tv = {
+  id: "tv1",
+  title: "Acme 55-inch TV",
+  image: "https://cdn.example/tv.jpg",
+  shop: "tvs.example",
+  url: "https://tvs.example/p/acme-55",
+  signature: "signed",
+};
+
+/** Open a room to remodel, with the link and picture routes answered. Returns the links asked for. */
+async function mockLink(page: Page, product: object = tv) {
+  const asked: any[] = [];
+  await page.goto("/");
+  const picture = Buffer.from(await jpeg(page, "#080"), "base64");
+  await page.route("https://cdn.example/**", (route) => route.fulfill({ body: picture, contentType: "image/jpeg" }));
+  await page.route("**/api/shop/picture?**", (route) => route.fulfill({ body: picture, contentType: "image/jpeg" }));
+  await page.route("**/api/shop/link", (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ json: { product } });
+  });
+  await addRooms(page, 1);
+  await room(page, "Room 1").getByRole("button", { name: "Remodel" }).click();
+  return asked;
+}
+
+test("a pasted link is read and the product drawn straight into the room", async ({ page }) => {
+  const sent = await mockRemodel(page);
+  const asked = await mockLink(page);
+  await page.getByLabel("Find it, or paste a link").fill(`Look at this ${tv.url}`);
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+
+  await expect(changes(page)).toContainText("Put the Acme 55-inch TV in the room, replacing any like it");
+  expect(asked).toEqual([{ url: tv.url }]);
+  expect(sent[0].items).toHaveLength(1);
+  // No price was known, so the link is just to view it.
+  await expect(changes(page).getByRole("link", { name: "View it at tvs.example ↗" })).toHaveAttribute("href", tv.url);
+  await expect(page.getByRole("link", { name: "View Acme 55-inch TV at tvs.example" })).toHaveAttribute("href", tv.url);
+});
+
+test("a link among the words of a change stands for the product", async ({ page }) => {
+  const sent = await mockRemodel(page);
+  const long = `${tv.url}?ref=${"x".repeat(400)}`;
+  const asked = await mockLink(page, { ...tv, price: 449, currency: "GBP" });
+  await page.getByLabel("What would you change?").fill(`Put ${long} on the left wall`);
+  await page.getByRole("button", { name: "Show me" }).click();
+
+  await expect(changes(page)).toContainText("Put the Acme 55-inch TV on the left wall");
+  expect(asked).toEqual([{ url: long }]);
+  expect(sent[0].request).toBe("Put the Acme 55-inch TV on the left wall");
+  expect(sent[0].items).toHaveLength(1);
+  await expect(changes(page).getByRole("link", { name: "Buy it: £449.00 at tvs.example ↗" })).toBeVisible();
+  await expect(page.getByLabel("What next?")).toHaveValue("");
+});
+
+test("a link that can't be read says to add a screenshot, and keeps what was typed", async ({ page }) => {
+  const error = "Couldn’t read a product from that link. Add a screenshot of it instead.";
+  await page.route("**/api/shop/link", (route) => route.fulfill({ status: 502, json: { error } }));
+  await page.goto("/");
+  await addRooms(page, 1);
+  await page.getByRole("button", { name: "Remodel" }).click();
+  const typed = "https://shop.example/sofa by the window";
+  await page.getByLabel("What would you change?").fill(typed);
+  await page.getByRole("button", { name: "Show me" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "screenshot" })).toBeVisible();
+  await expect(page.getByLabel("What would you change?")).toHaveValue(typed);
+
+  await page.getByLabel("Find it, or paste a link").fill("https://shop.example/sofa");
+  await page.getByLabel("Find it, or paste a link").press("Enter");
+  await expect(page.getByRole("alert").filter({ hasText: "screenshot" })).toHaveCount(2);
+  await expect(page.getByRole("link", { name: "Search Google Shopping ↗" })).toHaveCount(0);
+});
+
 test("without shop results, the search still leads to Google Shopping", async ({ page }) => {
   await page.route("**/api/shop", (route) => route.fulfill({ status: 503, json: { error: "Shop results aren’t set up yet." } }));
   await page.goto("/");
   await addRooms(page, 1);
   await page.getByRole("button", { name: "Remodel" }).click();
-  await page.getByLabel("Shop for it").fill("oak table");
+  await page.getByLabel("Find it, or paste a link").fill("oak table");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "set up" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Search Google Shopping ↗" })).toHaveAttribute("href", /tbm=shop&q=oak%20table/);
