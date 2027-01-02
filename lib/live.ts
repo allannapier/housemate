@@ -145,10 +145,14 @@ export const newLog = (): Log => ({ things: [], last: 0, room: "", undo: {} });
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
+/** A room as said, without "the" or "my". */
+function saidRoom(said: string): string {
+  return capitalise(redactItem(said).replace(/^(in )?(the|my|our) /i, ""));
+}
+
 /** A room we know by its usual name, or else as said, e.g. "Conservatory". */
 function roomName(said: string): string {
-  const clean = redactItem(said);
-  return roomFrom(clean) || capitalise(clean.replace(/^(in )?(the|my|our) /i, ""));
+  return roomFrom(redactItem(said)) || saidRoom(said);
 }
 
 /** The fields a call gave, cleaned. Missing ones, and any left empty by cleaning, are left out. */
@@ -174,7 +178,8 @@ export function runCalls(log: Log, calls: Call[], still?: string): { log: Log; r
   const functionResponses = calls.map(({ id, name, args }) => {
     let response: object = { error: "There is no such function." };
     if (name === "start_room") {
-      const said = roomName(str(args.room, 60));
+      // Not the usual name: a second bedroom is a room of its own.
+      const said = saidRoom(str(args.room, 60));
       if (said) {
         undo[id] = { room };
         room = said;

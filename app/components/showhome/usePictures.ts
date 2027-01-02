@@ -28,7 +28,7 @@ export function usePictures(rooms: Room[]): RoomPictures[] | null {
       (JSON.parse(wanted) as { id: string; name: string; shot: ReturnType<typeof chosenShot>; after?: ReturnType<typeof cleanedOf>; mode: Room["mode"] }[]).map(
         async ({ id, name, shot, after, mode }): Promise<RoomPictures> => ({
           id,
-          name,
+          name: name.trim() || "Room",
           before: await pictureUrl(shot).catch(() => undefined),
           after: after && (await pictureUrl(after).catch(() => undefined)),
           mark: shot.url && (!after || after.url) ? "Example" : after ? "AI-staged" : "",

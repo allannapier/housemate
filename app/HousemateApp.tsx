@@ -11,7 +11,6 @@ import { closerLook, deletePhoto, readPhoto, roomPhoto, savePhoto, type Photo } 
 import {
   addRooms,
   changeRoom,
-  cleanedOf,
   emptyShoot,
   exampleShoot,
   moveRoom,
@@ -37,7 +36,7 @@ import Studio from "./components/showhome/Studio";
 import { usePictures } from "./components/showhome/usePictures";
 import type { Filmed } from "./components/Tour";
 
-// Loaded only when someone taps "Film my home" or "Tour my home".
+// Loaded only when someone taps "Film my home".
 const Tour = dynamic(() => import("./components/Tour"), { ssr: false });
 
 type View =
@@ -109,7 +108,7 @@ export default function App({ email, demoId }: Props) {
   }
 
   // The rooms being shown
-  const { shoot, setShoot, busy, errors, clean } = useShoot(email, demoId);
+  const { shoot, setShoot, busy, errors, clean, cleanAll } = useShoot(email, demoId);
   const [problem, setProblem] = useState<string | null>(null);
   const [listing, setListing] = useState<ListingDraft>({ purpose: "airbnb", extra: "" });
   const pictures = usePictures(shoot?.rooms ?? []);
@@ -144,7 +143,10 @@ export default function App({ email, demoId }: Props) {
   }, []);
 
   // A reload anywhere in the records goes back to them, so that the history still makes sense.
+  const restored = useRef(false);
   useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
     const state = window.history.state;
     if (!["records", "add", "check", "device", "reminders"].includes(state?.view?.name)) return;
     depth.current = state.depth;
@@ -266,13 +268,6 @@ export default function App({ email, demoId }: Props) {
     if (!window.confirm(`Remove ${room.name || "this room"}?`)) return;
     forgetRoomPhotos([room]);
     setShoot((s) => s && { example: s.example && s.rooms.length > 1, rooms: s.rooms.filter((r) => r.id !== room.id) });
-  }
-
-  /** One at a time, stopping at the first that fails, as the rest would likely fail too. */
-  async function cleanAll() {
-    for (const room of shoot?.rooms ?? []) {
-      if (!cleanedOf(room) && !(await clean(room, roomRecords))) break;
-    }
   }
 
   function pickPhoto() {
@@ -577,7 +572,7 @@ export default function App({ email, demoId }: Props) {
           onRecords={() => go({ name: "records" })}
           onChange={(id, change) => setShoot((s) => s && changeRoom(s, id, change))}
           onClean={(room) => clean(room, roomRecords)}
-          onCleanAll={cleanAll}
+          onCleanAll={() => cleanAll(roomRecords)}
           onRetake={retake}
           onMove={(id, by) => setShoot((s) => s && moveRoom(s, id, by))}
           onRemove={removeRoom}

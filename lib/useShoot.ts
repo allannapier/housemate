@@ -1,7 +1,8 @@
 /** The shoot on screen, and the cleaning of it, which carries on while other screens are open. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deletePhoto, savePhoto, showPhoto, toJpeg } from "./photos";
-import { chosenShot, emptyShoot, setCleaned, variantOf, type Picture, type Room, type Shoot } from "./shoot";
+import { roomFrom } from "./home";
+import { chosenShot, cleanedOf, emptyShoot, setCleaned, variantOf, type Picture, type Room, type Shoot } from "./shoot";
 import type { HouseRecord } from "./types";
 import { uid } from "./types";
 
@@ -27,7 +28,9 @@ function load(key: string, demoId?: string): Shoot {
 
 /** What Gemini is told about a room, from the records made of it. */
 export function roomFacts(room: Room, records: HouseRecord[]) {
-  const here = records.filter((r) => r.room.toLowerCase() === room.name.toLowerCase());
+  // Records use the usual name, so a "Second bedroom" takes the "Bedroom" ones.
+  const names = [room.name, roomFrom(room.name)].map((n) => n.toLowerCase()).filter(Boolean);
+  const here = records.filter((r) => names.includes(r.room.toLowerCase()));
   return {
     room: room.name,
     // Fixed things that must still be there afterwards.
@@ -67,7 +70,9 @@ export function useShoot(account?: string, demoId?: string) {
     const shot = chosenShot(room);
     const variant = variantOf(room);
     const job = `${shot.id}:${variant}`;
-    if (running.current.has(job)) return true;
+    const stillThere = () => latest.current?.rooms.flatMap((r) => r.shots).find((s) => s.id === shot.id);
+    // Already on its way, or removed: nothing to pay for.
+    if (running.current.has(job) || !stillThere()) return true;
     running.current.add(job);
     setBusy([...running.current]);
     setErrors(({ [room.id]: _, ...rest }) => rest);
@@ -93,15 +98,14 @@ export function useShoot(account?: string, demoId?: string) {
       await savePhoto(id, `data:${data.mimeType};base64,${data.imageBase64}`).catch(() => {
         throw new Error("Couldn’t save the picture on this device. Free some space and try again.");
       });
-      const current = latest.current;
-      const still = current?.rooms.flatMap((r) => r.shots).find((s) => s.id === shot.id);
-      if (!current || !still) {
+      const still = stillThere();
+      if (!still) {
         await deletePhoto(id).catch(() => {});
         return true;
       }
       const old = still.cleaned[variant];
       if (old && !old.url) deletePhoto(old.id).catch(() => {});
-      latest.current = setCleaned(current, shot.id, variant, { id });
+      latest.current = setCleaned(latest.current!, shot.id, variant, { id });
       setShoot((s) => s && setCleaned(s, shot.id, variant, { id }));
       return true;
     } catch (err) {
@@ -113,5 +117,19 @@ export function useShoot(account?: string, demoId?: string) {
     }
   }, []);
 
-  return { shoot, setShoot, busy, errors, clean };
+  /**
+   * Every room without a picture, one at a time, as it is by then. Stops at the first
+   * that fails, as the rest would likely fail too.
+   */
+  const cleanAll = useCallback(
+    async (records: HouseRecord[]) => {
+      for (const { id } of latest.current?.rooms ?? []) {
+        const room = latest.current?.rooms.find((r) => r.id === id);
+        if (room && !cleanedOf(room) && !(await clean(room, records))) break;
+      }
+    },
+    [clean]
+  );
+
+  return { shoot, setShoot, busy, errors, clean, cleanAll };
 }

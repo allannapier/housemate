@@ -68,7 +68,14 @@ export default function Social({ pictures, onBack }: { pictures: RoomPictures[] 
     const ctx = el.getContext("2d")!;
     drawReel(ctx, slides, plan, 0);
     const stream = el.captureStream(REEL.fps);
-    const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8_000_000 });
+    const failed = "Couldn’t make the video on this phone. Download the photos instead.";
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8_000_000 });
+    } catch {
+      setError(failed);
+      return;
+    }
     const chunks: Blob[] = [];
     let frame = 0;
     let stopped = false;
@@ -79,15 +86,18 @@ export default function Social({ pictures, onBack }: { pictures: RoomPictures[] 
       if (recorder.state !== "inactive") recorder.stop();
       stream.getTracks().forEach((t) => t.stop());
     };
-    // Frames stop being drawn when the page is hidden, which would freeze the video.
-    const hidden = () => {
-      if (document.visibilityState !== "hidden") return;
-      chunks.length = 0;
+    /** Stop without keeping what was recorded. */
+    const abandon = (why: string) => {
       recorder.onstop = null;
       end();
       setProgress(null);
-      setError("Keep this screen open while the video is made.");
+      setError(why);
     };
+    // Frames stop being drawn when the page is hidden, which would freeze the video.
+    const hidden = () => {
+      if (document.visibilityState === "hidden") abandon("Keep this screen open while the video is made.");
+    };
+    recorder.onerror = () => abandon(failed);
     document.addEventListener("visibilitychange", hidden);
     cancel.current = () => {
       recorder.onstop = null;
@@ -114,7 +124,12 @@ export default function Social({ pictures, onBack }: { pictures: RoomPictures[] 
     setError(null);
     setVideo(undefined);
     setProgress(0);
-    recorder.start();
+    try {
+      recorder.start();
+    } catch {
+      abandon(failed);
+      return;
+    }
     frame = requestAnimationFrame(tick);
   }
 

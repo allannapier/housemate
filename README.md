@@ -249,7 +249,7 @@ kitchen (costs a few pictures; results go to `eval/out/`):
 GEMINI_API_KEY=... node --import tsx eval/clean.mjs
 ```
 
-The **Gemini eval** GitHub Action does all three when the `GEMINI_API_KEY` repository
+The **Gemini eval** GitHub Action does all three (the cleaning check only when run by hand) when the `GEMINI_API_KEY` repository
 secret is set. Each run uses Gemini quota.
 
 ## Deployment notes

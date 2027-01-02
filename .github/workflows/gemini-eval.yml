@@ -89,37 +89,31 @@ jobs:
           cat server.log
           exit $status
 
-  # Which image models the key has, and what they make of a made-up messy room.
-  # The pictures are uploaded with the run, to be looked at.
+  # Which image models the key has, and what they make of a made-up messy room. The
+  # pictures are uploaded with the run. Each picture costs money, so it is only run by hand.
   clean:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
     steps:
-      - if: env.HAS_KEY != 'true'
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            echo "::error::Add the GEMINI_API_KEY repository secret to run the cleaning check."
-            exit 1
-          fi
-          echo "::notice::Skipped. Add the GEMINI_API_KEY repository secret to run the cleaning check."
-      - if: env.HAS_KEY == 'true'
-        uses: actions/checkout@v4
-      - if: env.HAS_KEY == 'true'
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - if: env.HAS_KEY == 'true'
-        run: npm ci
+      - run: npm ci
       - name: Clean a messy room
-        if: env.HAS_KEY == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: node --import tsx eval/clean.mjs eval/out
-      - if: env.HAS_KEY == 'true' && !cancelled()
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Add the GEMINI_API_KEY repository secret to run the cleaning check."
+            exit 1
+          fi
+          node --import tsx eval/clean.mjs eval/out
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: cleaned-room
           path: eval/out
+          if-no-files-found: ignore

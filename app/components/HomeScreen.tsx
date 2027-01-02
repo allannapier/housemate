@@ -132,7 +132,7 @@ export default function HomeScreen(p: Props) {
             </div>
             <button className="btn sec toptour" onClick={p.onTour}>
               <Icon name="video" />
-              Tour my home
+              Film my home
             </button>
           </div>
           {p.home.example && (
@@ -207,7 +207,7 @@ export default function HomeScreen(p: Props) {
         </button>
         <button className="btn sec" onClick={p.onTour}>
           <Icon name="video" />
-          Tour my home
+          Film my home
         </button>
       </footer>
     </div>

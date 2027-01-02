@@ -43,7 +43,7 @@ export default function FirstVisit({ account, onRooms, onAdd, onTour, onExample 
         </button>
         <button className="btn sec" onClick={onTour}>
           <Icon name="video" />
-          Tour my home
+          Film my home
         </button>
         <button className="textbtn" onClick={onExample}>See an example home</button>
       </footer>

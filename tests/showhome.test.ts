@@ -156,6 +156,8 @@ const house = [
 test("cleaning is told what to keep in a room", () => {
   const room = newRoom("kitchen", [newShot("a")]);
   assert.deepEqual(roomFacts(room, house), { room: "kitchen", keep: ["Stopcock", "Boiler"], defects: ["Damp patch"] });
+  // Records keep the usual name of a room.
+  assert.deepEqual(roomFacts(newRoom("Back kitchen", [newShot("b")]), house).keep, ["Stopcock", "Boiler"]);
 });
 
 test("a listing is written from rooms and appliances, never from drawers or stopcocks", async () => {
@@ -228,6 +230,7 @@ test("saying which room is filmed can be taken back", () => {
   const second = runCalls(first.log, [start("2", "Bedroom")]).log;
   assert.equal(cancelCalls(second, ["2"]).room, "Kitchen");
   assert.equal(runCalls(newLog(), [start("3", "")]).log.room, "");
+  assert.equal(runCalls(first.log, [start("5", "my second bedroom")]).log.room, "Second bedroom");
   const saved = runCalls(newLog(), [{ id: "4", name: "save_item", args: { name: "Boiler", room: "Garage" } }]);
   assert.equal(saved.log.room, "Garage");
 });

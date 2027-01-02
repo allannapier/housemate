@@ -77,7 +77,7 @@ async function startTour(page: Page) {
 
 /** From the rooms or from the records, whichever is showing. */
 async function openTour(page: Page) {
-  await page.getByRole("button", { name: /^(Film|Tour) my home$/ }).first().click();
+  await page.getByRole("button", { name: "Film my home" }).first().click();
   await expect(page.getByText("Your camera and voice go to Google while you film.")).toBeVisible();
   await page.getByRole("button", { name: "Start" }).click();
 }
@@ -596,7 +596,7 @@ test("the tour is offered from a home too, and previews are not indexed", async 
   await page.goto("/");
   await openRecords(page);
   await page.getByRole("button", { name: "See an example home" }).click();
-  await page.getByRole("button", { name: "Tour my home" }).first().click();
+  await page.getByRole("button", { name: "Film my home" }).first().click();
   await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
 
   const robots = async (host?: string) =>

@@ -45,7 +45,12 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error("clean failed", err);
     // Image models are only on paid keys, and a free one is refused or given no quota.
-    if (err instanceof GeminiError && ([403, 404].includes(err.status) || /limit: 0\b/.test(err.message))) {
+    const unpaid =
+      err instanceof GeminiError &&
+      ([403, 404].includes(err.status) ||
+        /limit: 0\b/.test(err.message) ||
+        (err.status === 400 && /billing|free tier/i.test(err.message)));
+    if (unpaid) {
       return refuse("Photo cleaning isn’t available on this Gemini key.", 503);
     }
     const { error, status } = geminiFailure(err, "Gemini couldn’t clean that photo. Try again or use another shot.");
