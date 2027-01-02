@@ -51,9 +51,14 @@ questions about the house, looks products up, shows an **Emergency** list and
 reminds you of services. Naming things on the tour adds them here, and they tell
 the cleaner what must stay and what is damaged.
 
-## Sign-in and the demo
+## Who can use it
 
-Pages and API routes are closed to everyone except:
+**Anyone, with no sign-up**, within the [daily limits](#daily-limits). Rooms and
+records stay on the visitor's own device.
+
+Google sign-in is built in but off. Setting `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET` turns it on, and pages and API routes are then closed to
+everyone except:
 
 - **Approved Google accounts** (`ALLOWED_EMAILS`), who see their own home.
 - **The demo**, offered only when the site is opened from the private link
@@ -70,15 +75,13 @@ To set up Google sign-in:
 3. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAILS` and
    `DEMO_KEY` as Worker secrets.
 
-A built site stays closed until the client ID and secret are set. `npm run dev`
-is open while they are not, so local work and the Gemini eval need no account.
 Removing an address from `ALLOWED_EMAILS` signs that account out, and changing
 `DEMO_KEY` ends every demo.
 
 ## Saved homes
 
-Rooms, their photos and cleaned pictures stay on the device (`localStorage` and
-IndexedDB) and are not uploaded to an account. Home records work as follows.
+Saving online needs sign-in, so it is off while the site is open. Rooms, their
+photos and cleaned pictures stay on the device (`localStorage` and IndexedDB) and are not uploaded to an account. Home records work as follows.
 
 A signed-in home is saved online and appears on any device where that account
 signs in. Records and reminders are in the D1 database `housemate`, photos in
@@ -108,17 +111,24 @@ another photo request. Requests Gemini then fails still count.
 
 | Cap | Starting value | Set by |
 |---|---|---|
+| One visitor (no sign-in) | 60 a day | `VISITOR_DAILY_LIMIT` |
+| All visitors together | 300 a day | `ALL_VISITORS_DAILY_LIMIT` |
 | One demo | 30 a day | `DEMO_DAILY_LIMIT` |
 | All demos together | 300 a day | `ALL_DEMOS_DAILY_LIMIT` |
 | One signed-in home | 200 a day | `HOME_DAILY_LIMIT` |
 
 Making a picture costs the most (about $0.05 at 2K), so cleaning has caps of its
 own: 15 a day for one demo (`DEMO_DAILY_CLEANS`), 150 for all demos together
-(`ALL_DEMOS_DAILY_CLEANS`) and 100 for a signed-in home (`HOME_DAILY_CLEANS`).
+(`ALL_DEMOS_DAILY_CLEANS`) and 100 for a signed-in home (`HOME_DAILY_CLEANS`). Without sign-in it is 30 a
+day for one visitor (`VISITOR_DAILY_CLEANS`) and 150 for all visitors together
+(`ALL_VISITORS_DAILY_CLEANS`).
+
+A visitor is told apart by network address. Only a scramble of it, different each
+day, is stored with the count.
 
 The caps are in `wrangler.jsonc`. Days are UTC. At a cap the app says so in one
 line and Gemini is not called. Counts are kept in the D1 database `housemate`; if
-it can't be reached, demos stop using Gemini and your own home carries on. Off
+it can't be reached, visitors and demos stop using Gemini and a signed-in home carries on. Off
 Cloudflare (`npm run dev`, `npm start`) nothing is counted.
 
 Deploying creates the database if it doesn't exist. The Workers Builds API token
@@ -267,8 +277,7 @@ secret is set. Each run uses Gemini quota.
   `npx opennextjs-cloudflare build && npx opennextjs-cloudflare upload`.
 - Cloudflare preview addresses (`*-housemate.*.workers.dev`) are sent with
   `X-Robots-Tag: noindex`.
-- Either way judges must be able to get in: give them the demo link with the
-  submission (check the rules allow it). The Gemini key must be set in production or the app falls back to
+- Judges need no account or link: the live address is enough. The Gemini key must be set in production or the app falls back to
   sample responses (which would fail Gemini runtime verification).
 
 ## Safety
@@ -280,7 +289,7 @@ is fictional.
 
 ## Hackathon submission checklist
 
-- [ ] Private demo link for judges, with `GEMINI_API_KEY` set in production
+- [ ] Live link for judges, with `GEMINI_API_KEY` set in production
 - [ ] Public GitHub repository (this code) — confirm no `.env` files are committed
 - [ ] Project title + one-line pitch (≤150 chars), e.g. "Showhome — film your home as it is; Gemini tidies it for your listing or room tour, without hiding the house." *(count before submitting)*
 - [ ] Project description: problem, who it helps, how it works

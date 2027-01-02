@@ -2,7 +2,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { NextRequest, NextResponse } from "next/server";
 import { ACCOUNT_HEADER } from "./accountHeader";
-import { openForDevelopment, readSession, SESSION_COOKIE } from "./auth";
+import { openToAll, readSession, SESSION_COOKIE } from "./auth";
 import { homeOf, type Bucket } from "./homeStore";
 import type { Database } from "./limits";
 
@@ -24,7 +24,7 @@ export async function savedHome(
   req: NextRequest
 ): Promise<{ db: Database; photos: Bucket; homeId: string } | NextResponse> {
   const session = await readSession(req.cookies.get(SESSION_COOKIE)?.value);
-  if (!session) return openForDevelopment() ? unavailable() : refuse("Reload the page and sign in.", 401);
+  if (!session) return openToAll() ? unavailable() : refuse("Reload the page and sign in.", 401);
   if (session.kind !== "google") return refuse("A demo isn’t saved online.", 403);
   const email = session.email.toLowerCase();
   // A page left open from before someone else signed in must not write into their home.

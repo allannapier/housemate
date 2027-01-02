@@ -73,12 +73,20 @@ test("pages and APIs are closed to anyone without a session", async () => {
   assert.equal((await visit("/login")).status, 401);
 });
 
-test("a built site stays closed when sign-in isn't set up", async () => {
+test("with no sign-in set up the site is open to everyone", async () => {
   for (const name of VARS) delete process.env[name];
-  const page = await visit("/");
-  assert.equal(page.status, 401);
-  assert.match(await page.text(), /isn’t set up/);
-  assert.equal((await visit("/api/ask")).status, 401);
+  assert.ok(passed(await visit("/")));
+  for (const path of APIS) assert.ok(passed(await visit(path)));
+  // Half a Google client is no sign-in either.
+  process.env.GOOGLE_CLIENT_SECRET = "client-secret";
+  assert.ok(passed(await visit("/")));
+});
+
+test("the open API still refuses other sites' pages", async () => {
+  for (const name of VARS) delete process.env[name];
+  const from = (origin: string) => middleware(request("/api/ask", { method: "POST", headers: { origin, host: "test" } }));
+  assert.ok(passed(await from("https://test")));
+  for (const origin of ["https://evil.example", "null"]) assert.equal((await from(origin)).status, 403);
 });
 
 test("Demo is shown only through the demo link", async () => {
