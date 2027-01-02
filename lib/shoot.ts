@@ -34,10 +34,26 @@ export interface Picture {
   url?: string;
 }
 
+/** Something found in the shops. */
+export interface Product {
+  id: string;
+  title: string;
+  image: string;
+  /** As it was when found. */
+  price: number;
+  currency: string;
+  /** The shop's address, such as "dfs.co.uk". */
+  shop: string;
+  /** The buy link, which pays a commission. */
+  url: string;
+}
+
 /** A change the owner is picturing. It is not how the home is, so it stays out of the packs. */
 export interface Design extends Picture {
   /** What was asked for. */
   request: string;
+  /** The shop product drawn in by this change. */
+  product?: Product;
 }
 
 export interface Shot extends Picture {

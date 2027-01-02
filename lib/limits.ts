@@ -11,6 +11,9 @@
  * Making a picture costs far more than anything else, so cleaning has caps of its own:
  * VISITOR_DAILY_CLEANS, ALL_VISITORS_DAILY_CLEANS, DEMO_DAILY_CLEANS,
  * ALL_DEMOS_DAILY_CLEANS and HOME_DAILY_CLEANS.
+ *
+ * Shop searches are paid for past a free monthly allowance, so they have theirs too:
+ * the same five names ending in _SEARCHES.
  */
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { NextRequest, NextResponse } from "next/server";
@@ -45,8 +48,15 @@ function cap(name: string, fallback: number): number {
   return set && Number(set) >= 0 ? Number(set) : fallback;
 }
 
-/** "clean" makes a picture; everything else is "gemini". */
-export type Use = "gemini" | "clean";
+/** "clean" makes a picture and "shop" searches the shops; everything else is "gemini". */
+export type Use = "gemini" | "clean" | "shop";
+
+/** Each use's counts: how they are filed and called, and the setting names and caps. */
+const USES = {
+  gemini: { of: "", what: "", ends: "LIMIT", one: 60, all: 300, home: 200, demo: 30, demos: 300 },
+  clean: { of: "clean:", what: "photo cleaning ", ends: "CLEANS", one: 30, all: 150, home: 100, demo: 15, demos: 150 },
+  shop: { of: "shop:", what: "shop search ", ends: "SEARCHES", one: 20, all: 100, home: 100, demo: 15, demos: 100 },
+};
 
 /** Someone using the open site, known only by a scramble of their address. */
 interface Visitor {
@@ -63,23 +73,17 @@ async function visitor(req: NextRequest, day: string): Promise<Visitor> {
 
 /** What one request counts against, narrowest first. */
 function caps(who: Session | Visitor, use: Use) {
-  const clean = use === "clean";
-  const of = clean ? "clean:" : "";
-  const what = clean ? "photo cleaning " : "";
-  const [home, demo, demos] = clean
-    ? [cap("HOME_DAILY_CLEANS", 100), cap("DEMO_DAILY_CLEANS", 15), cap("ALL_DEMOS_DAILY_CLEANS", 150)]
-    : [cap("HOME_DAILY_LIMIT", 200), cap("DEMO_DAILY_LIMIT", 30), cap("ALL_DEMOS_DAILY_LIMIT", 300)];
-
+  const { of, what, ends, ...most } = USES[use];
   if (who.kind === "visitor") {
-    const [one, all] = clean
-      ? [cap("VISITOR_DAILY_CLEANS", 30), cap("ALL_VISITORS_DAILY_CLEANS", 150)]
-      : [cap("VISITOR_DAILY_LIMIT", 60), cap("ALL_VISITORS_DAILY_LIMIT", 300)];
+    const one = cap(`VISITOR_DAILY_${ends}`, most.one);
+    const all = cap(`ALL_VISITORS_DAILY_${ends}`, most.all);
     return [
       { scope: `${of}visitor:${who.id}`, max: one, message: `You’ve reached today’s ${what}limit. Try again tomorrow.` },
       { scope: `${of}visitors`, max: all, message: `Showhome has reached today’s ${what}limit. Try again tomorrow.` },
     ];
   }
   if (who.kind === "google") {
+    const home = cap(`HOME_DAILY_${ends}`, most.home);
     return [
       {
         scope: `${of}home:${who.email.toLowerCase()}`,
@@ -88,6 +92,8 @@ function caps(who: Session | Visitor, use: Use) {
       },
     ];
   }
+  const demo = cap(`DEMO_DAILY_${ends}`, most.demo);
+  const demos = cap(`ALL_DEMOS_DAILY_${ends}`, most.demos);
   return [
     { scope: `${of}demo:${who.id}`, max: demo, message: `This demo has reached today’s ${what}limit.` },
     { scope: `${of}demos`, max: demos, message: `The demo has reached today’s ${what}limit. Try again tomorrow.` },
@@ -97,7 +103,7 @@ function caps(who: Session | Visitor, use: Use) {
 const refuse = (error: string, status: number) => NextResponse.json({ error }, { status });
 
 /**
- * Count one Gemini request for whoever is asking, before it is made.
+ * Count one request for whoever is asking, before it is made.
  * Returns the refusal to send back, or null to go ahead.
  */
 export async function overLimit(req: NextRequest, use: Use = "gemini"): Promise<NextResponse | null> {
@@ -122,6 +128,7 @@ export async function overLimit(req: NextRequest, use: Use = "gemini"): Promise<
   } catch (err) {
     console.error("couldn’t count Gemini use", err);
     // Strangers don't get uncounted use of the key; the owner isn't locked out of their own home.
-    return session?.kind === "google" ? null : refuse("Gemini can’t be used just now. Try again later.", 503);
+    const down = use === "shop" ? "Shop search isn’t available just now." : "Gemini can’t be used just now.";
+    return session?.kind === "google" ? null : refuse(`${down} Try again later.`, 503);
   }
 }

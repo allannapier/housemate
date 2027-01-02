@@ -19,6 +19,7 @@ import {
   type Room,
   type Shoot,
   type Style,
+  type Product,
 } from "./shoot";
 import type { HouseRecord } from "./types";
 import { uid } from "./types";
@@ -179,7 +180,7 @@ export function useShoot(account?: string, demoId?: string) {
    * for another go at it, and keeps it if that fails. Returns false if it failed.
    */
   const remodel = useCallback(
-    async (room: Room, request: string, items: string[], again = false): Promise<boolean> => {
+    async (room: Room, request: string, items: string[], again = false, product?: Product): Promise<boolean> => {
       const shot = chosenShot(room);
       const job = `${shot.id}:design`;
       const stillThere = () => latest.current?.rooms.flatMap((r) => r.shots).find((s) => s.id === shot.id);
@@ -202,7 +203,7 @@ export function useShoot(account?: string, demoId?: string) {
           return true;
         }
         if (made.found) noteFound(id, made.found);
-        const add = (s: Shoot) => addDesign(again ? undoDesign(s, shot.id) : s, shot.id, { id, request });
+        const add = (s: Shoot) => addDesign(again ? undoDesign(s, shot.id) : s, shot.id, { id, request, product });
         const replaced = again ? stillThere()?.designs?.at(-1) : undefined;
         if (replaced) deletePhoto(replaced.id).catch(() => {});
         latest.current = add(latest.current!);

@@ -4,10 +4,11 @@ import { useRef, useState } from "react";
 import { download, fileName, renderPhoto } from "@/lib/exportImage";
 import type { Found } from "@/lib/gemini"; // types only: it is server code
 import { itemPhoto } from "@/lib/photos";
-import { chosenShot, cleanedOf, MAX_ITEMS, type Room } from "@/lib/shoot";
+import { chosenShot, cleanedOf, MAX_ITEMS, type Product, type Room } from "@/lib/shoot";
 import Icon from "../Icon";
 import Sources from "../Sources";
 import BeforeAfter from "./BeforeAfter";
+import Shop, { COMMISSION, PAID_LINK, priceOf } from "./Shop";
 import { useUrl } from "./useUrl";
 
 const IDEAS = [
@@ -25,7 +26,7 @@ interface Props {
   /** Search results that came with a design, by its id. */
   found: Record<string, Found>;
   /** `again` replaces the last change with another go at it. */
-  onChange: (request: string, items: string[], again?: boolean) => Promise<boolean>;
+  onChange: (request: string, items: string[], again?: boolean, product?: Product) => Promise<boolean>;
   onUndo: () => void;
   onBack: () => void;
 }
@@ -43,16 +44,26 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
   const [items, setItems] = useState<string[]>([]);
   const [problem, setProblem] = useState("");
   /** What was last sent from here, for another go at it. */
-  const last = useRef<{ request: string; items: string[] } | null>(null);
+  const last = useRef<{ request: string; items: string[]; product?: Product } | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
 
-  async function show() {
-    const sent = { request: request.trim(), items };
+  /** `typed` is what was in the box, which empties unless it failed or they have typed since. */
+  async function send(sent: NonNullable<typeof last.current>, typed: string) {
     last.current = sent;
-    // The box empties for the next change, unless it failed or they have typed since.
-    if (await onChange(sent.request, sent.items)) {
-      setRequest((now) => (now.trim() === sent.request ? "" : now));
+    if (await onChange(sent.request, sent.items, false, sent.product)) {
+      setRequest((now) => (now.trim() === typed ? "" : now));
       setItems((now) => (now === sent.items ? [] : now));
     }
+  }
+
+  const show = () => send({ request: request.trim(), items }, request.trim());
+
+  /** Draw in a product from the shops, where the box says if it says anything. */
+  function tryProduct(picture: string, product: Product) {
+    const typed = request.trim();
+    const where = typed ? `: ${typed}` : ", replacing any like it";
+    stage.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    send({ request: `Put the ${product.title} in the room${where}`.slice(0, 300), items: [picture], product }, typed);
   }
 
   async function addItems(files: File[]) {
@@ -84,7 +95,7 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
         <span className="iconbtn" aria-hidden />
       </header>
       <main>
-        <div className="stage">
+        <div className="stage" ref={stage}>
           {before && after ? (
             <BeforeAfter before={before} after={after} name={name} mark="Design idea" />
           ) : (
@@ -105,13 +116,21 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
           <>
             <ol className="changes muted small" aria-label="Changes">
               {designs.map((d) => (
-                <li key={d.id}>{d.request}</li>
+                <li key={d.id}>
+                  {d.request}
+                  {d.product && (
+                    <a href={d.product.url} {...PAID_LINK}>
+                      Buy it: {priceOf(d.product)} at {d.product.shop} ↗
+                    </a>
+                  )}
+                </li>
               ))}
             </ol>
+            {designs.some((d) => d.product) && <p className="muted small">{COMMISSION}</p>}
             <div className="wrapchips">
               <button className="chip" disabled={busy} onClick={onUndo}>Undo</button>
               {again && (
-                <button className="chip" disabled={busy} onClick={() => onChange(again.request, again.items, true)}>
+                <button className="chip" disabled={busy} onClick={() => onChange(again.request, again.items, true, again.product)}>
                   Try again
                 </button>
               )}
@@ -141,8 +160,10 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
           ))}
         </div>
 
+        <Shop busy={busy} onTry={tryProduct} />
+
         <div>
-          <p className="l">Want an exact one? Add its picture</p>
+          <p className="l">Or add a picture of one</p>
           <div className="shots wrap">
             {items.map((url, i) => (
               <button
@@ -172,20 +193,10 @@ export default function Design({ room, busy, error, found, onChange, onUndo, onB
                 />
               </label>
             )}
-            {request.trim() && (
-              <a
-                className="textbtn shoplink"
-                href={`https://www.google.com/search?tbm=shop&q=${encodeURIComponent(request.trim())}`}
-                target="_blank"
-                rel="noreferrer nofollow"
-              >
-                Find it in shops ↗
-              </a>
-            )}
           </div>
         </div>
         <p className="muted small">
-          A design idea, not how the home is, so it stays out of your listing. This photo and what you add go to Google.
+          A design idea, not how the home is, so it stays out of your listing. This photo and what you add go to Google. Shop searches go to Channel3.
         </p>
       </main>
       <footer className="dock">
