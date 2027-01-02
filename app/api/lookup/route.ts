@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GeminiError, geminiConfigured, geminiFailure, geminiSearch } from "@/lib/gemini";
 import { parseLookup } from "@/lib/analysis";
+import { overLimit } from "@/lib/limits";
 import { lookupPrompt } from "@/lib/prompts";
 import { redact } from "@/lib/redact";
 
@@ -38,6 +39,9 @@ export async function POST(req: NextRequest) {
   if (!geminiConfigured()) {
     return NextResponse.json({ error: "Web search needs a Gemini key." }, { status: 503 });
   }
+
+  const refused = await overLimit(req);
+  if (refused) return refused;
 
   try {
     const found = await geminiSearch([

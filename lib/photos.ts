@@ -1,4 +1,7 @@
-/** Photos stay on this device: IndexedDB holds them because localStorage is too small. */
+/**
+ * Photos are kept on this device in IndexedDB, because localStorage is too small. A signed-in
+ * home's are saved online as well (lib/cloud.ts).
+ */
 
 import type { Box } from "./types";
 
@@ -85,9 +88,16 @@ export async function closerLook(photo: Photo, box?: Box): Promise<{ base64: str
   return { base64: photo.base64, mimeType: photo.mimeType };
 }
 
+let database = "housemate";
+
+/** A demo's photos are kept apart from the real home's. Choose before reading or saving any. */
+export function choosePhotoStore(demo: boolean) {
+  database = demo ? "housemate-demo" : "housemate";
+}
+
 function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open("housemate", 1);
+    const open = indexedDB.open(database, 1);
     open.onupgradeneeded = () => open.result.createObjectStore("photos");
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
@@ -109,3 +119,32 @@ function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => 
 export const savePhoto = (id: string, url: string) => withStore("readwrite", (s) => s.put(url, id));
 export const loadPhoto = (id: string) => withStore<string | undefined>("readonly", (s) => s.get(id));
 export const deletePhoto = (id: string) => withStore("readwrite", (s) => s.delete(id));
+
+type Download = (id: string) => Promise<string>;
+let download: Download | undefined;
+const downloading = new Map<string, Promise<string | undefined>>();
+
+/** Where to get a photo this device doesn't have. Only a signed-in home has somewhere. */
+export function setPhotoSource(source?: Download) {
+  download = source;
+}
+
+const hasPhoto = async (id: string) => (await withStore("readonly", (s) => s.count(id))) > 0;
+
+/** Make sure this device has a copy, without reading one it already has. */
+export async function keepPhoto(id: string) {
+  if (!(await hasPhoto(id))) await showPhoto(id);
+}
+
+/** A photo from this device, or from the saved home if it was taken on another one. */
+export function showPhoto(id: string): Promise<string | undefined> {
+  let wanted = downloading.get(id);
+  if (!wanted) {
+    wanted = loadPhoto(id)
+      .catch(() => undefined)
+      .then((url) => url ?? download?.(id))
+      .finally(() => downloading.delete(id));
+    downloading.set(id, wanted);
+  }
+  return wanted;
+}

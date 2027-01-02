@@ -1,4 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { EMAIL } from "./auth.env";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -125,7 +126,9 @@ async function reviewBoiler(page: Page) {
   await atReview(page);
 }
 
-const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("housemate-home-v2")!));
+/** The signed-in account's home, as kept on this device. */
+const stored = (page: Page) =>
+  page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).home, `housemate-home:${EMAIL}`);
 
 /** A second of quiet speech, as Gemini sends it. */
 const speech = {
@@ -562,7 +565,8 @@ test("the first screen only gains the tour button, and nothing goes to Google be
   const asked: string[] = [];
   page.on("request", (req) => {
     const { pathname } = new URL(req.url());
-    if (pathname.startsWith("/api/")) asked.push(pathname);
+    // Reading the saved home stays with our own server; every other route goes to Gemini.
+    if (pathname.startsWith("/api/") && pathname !== "/api/home") asked.push(pathname);
   });
   await page.goto("/");
 
@@ -571,7 +575,7 @@ test("the first screen only gains the tour button, and nothing goes to Google be
     "content",
     "Photograph a drawer, the boiler or the fuse box. Housemate reads the photo and remembers what’s there."
   );
-  await expect(page.getByRole("button")).toHaveText(["Add a photo", "Tour my home", "See an example home"]);
+  await expect(page.getByRole("button")).toHaveText(["Sign out", "Add a photo", "Tour my home", "See an example home"]);
 
   await page.getByRole("button", { name: "Tour my home" }).click();
   await expect(page.getByText("Your camera and voice go to Google while the tour runs.")).toBeVisible();

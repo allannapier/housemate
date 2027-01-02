@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { geminiConfigured, geminiFailure, geminiJson } from "@/lib/gemini";
 import { demoAsk } from "@/lib/demoResponses";
+import { overLimit } from "@/lib/limits";
 import { parseAsk } from "@/lib/analysis";
 import { askPrompt } from "@/lib/prompts";
 import { askSchema } from "@/lib/schemas";
@@ -26,6 +27,9 @@ export async function POST(req: NextRequest) {
   if (!geminiConfigured()) {
     return NextResponse.json(demoAsk(question, records));
   }
+
+  const refused = await overLimit(req);
+  if (refused) return refused;
 
   const reminders = Array.isArray(body.reminders) ? body.reminders : [];
   const today = new Date().toISOString().slice(0, 10);

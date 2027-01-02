@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { geminiConfigured, geminiFailure, geminiJson } from "@/lib/gemini";
 import { demoAnalyse, demoCloseup } from "@/lib/demoResponses";
+import { overLimit } from "@/lib/limits";
 import { parseAnalysis, parseCloseup } from "@/lib/analysis";
 import { analysePrompt, closeupPrompt } from "@/lib/prompts";
 import { analyseSchema, closeupSchema } from "@/lib/schemas";
@@ -42,6 +43,9 @@ export async function POST(req: NextRequest) {
   if (!geminiConfigured()) {
     return NextResponse.json(closeup ? demoCloseup() : demoAnalyse(room));
   }
+
+  const refused = await overLimit(req);
+  if (refused) return refused;
 
   const today = new Date().toISOString().slice(0, 10);
   const prompt = closeup ? closeupPrompt(subject) : analysePrompt({ room, note, today });

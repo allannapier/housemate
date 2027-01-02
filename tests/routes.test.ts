@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, before, test } from "node:test";
 import { NextRequest } from "next/server";
 import { POST as analyse } from "@/app/api/analyse/route";
 import { POST as ask } from "@/app/api/ask/route";
 import { POST as lookup } from "@/app/api/lookup/route";
 import { POST as tourToken } from "@/app/api/tour/token/route";
+import { SESSION_COOKIE, signSession } from "@/lib/auth";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -16,8 +17,17 @@ afterEach(() => {
 /** Where OpenNext puts the Worker's bindings. */
 const cloudflare = Symbol.for("__cloudflare-context__");
 
+/** The routes count use against whoever is signed in. */
+let cookie = "";
+before(async () => {
+  process.env.GOOGLE_CLIENT_SECRET = "client-secret";
+  process.env.ALLOWED_EMAILS = "me@example.com";
+  const session = await signSession({ kind: "google", email: "me@example.com", exp: Date.now() / 1000 + 600 });
+  cookie = `${SESSION_COOKIE}=${session}`;
+});
+
 const request = (url: string, body: unknown) =>
-  new NextRequest(`http://test${url}`, { method: "POST", body: JSON.stringify(body) });
+  new NextRequest(`http://test${url}`, { method: "POST", body: JSON.stringify(body), headers: { cookie } });
 
 /** Stand in for Gemini, replying with each response in turn, and record what was sent. */
 function gemini(...replies: (object | number)[]) {
@@ -161,7 +171,7 @@ test("lookup reports a quota error, and needs a key and a product", async () => 
 });
 
 const tourRequest = (origin?: string) =>
-  new NextRequest("http://test/api/tour/token", { method: "POST", headers: origin ? { origin } : {} });
+  new NextRequest("http://test/api/tour/token", { method: "POST", headers: origin ? { origin, cookie } : { cookie } });
 
 /** Stand in for Google's token service. */
 function tokens(status = 200) {
@@ -243,7 +253,10 @@ test("the tour explains a missing key, a busy quota and other failures, without 
 
 /** Put a stand-in for Cloudflare's rate limiter where the route looks for it. */
 function bind(limit: (options: { key: string }) => Promise<{ success: boolean }>) {
-  (globalThis as any)[cloudflare] = { env: { TOUR_LIMITER: { limit } } }; // eslint-disable-line @typescript-eslint/no-explicit-any
+  // A database that counts everything as within the daily caps (limits.test.ts tests those).
+  const statement = { bind: () => statement };
+  const DB = { prepare: () => statement, batch: async () => [{ results: [] }, { results: [{ used: 1 }] }] };
+  (globalThis as any)[cloudflare] = { env: { TOUR_LIMITER: { limit }, DB } }; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
 /** A limiter allowing `most` requests per key. Returns the keys it was asked about. */
@@ -257,7 +270,7 @@ function limiter(most: number) {
 }
 
 const visitor = (ip: string, origin = "http://test") =>
-  new NextRequest("http://test/api/tour/token", { method: "POST", headers: { origin, "cf-connecting-ip": ip } });
+  new NextRequest("http://test/api/tour/token", { method: "POST", headers: { origin, cookie, "cf-connecting-ip": ip } });
 
 test("a visitor over the limit is refused without asking Google", async () => {
   const sent = tokens();

@@ -29,6 +29,72 @@ connection, locking the screen or reaching 9 minutes takes you to **Check and
 save**, where you can rename or remove things before **Save all**. Nothing is
 added to your home until then, and reloading the page loses an unsaved tour.
 
+## Sign-in and the demo
+
+Pages and API routes are closed to everyone except:
+
+- **Approved Google accounts** (`ALLOWED_EMAILS`), who see their own home.
+- **The demo**, offered only when the site is opened from the private link
+  `/?demo=<DEMO_KEY>`. Every tap on **Demo** starts an empty home, kept in that
+  browser tab only and apart from any real home on the device.
+
+To set up Google sign-in:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients),
+   create an OAuth client of type **Web application** (set up the consent screen
+   first if asked, and publish it).
+2. Add the authorised redirect URI `https://<your site>/auth/google/callback`
+   (and `http://localhost:3000/auth/google/callback` to sign in locally).
+3. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAILS` and
+   `DEMO_KEY` as Worker secrets.
+
+A built site stays closed until the client ID and secret are set. `npm run dev`
+is open while they are not, so local work and the Gemini eval need no account.
+Removing an address from `ALLOWED_EMAILS` signs that account out, and changing
+`DEMO_KEY` ends every demo.
+
+## Saved homes
+
+A signed-in home is saved online and appears on any device where that account
+signs in. Records and reminders are in the D1 database `housemate`, photos in
+the R2 bucket `housemate-photos`, both filed under a home rather than a person
+so that a home can be shared later. The server works out whose home it is from
+the sign-in session only.
+
+The device keeps its own copy (`localStorage` and IndexedDB), and a service
+worker keeps the app itself, so cards and photos such as the fuse box and
+stopcock open without signal. Changes made offline upload when the signal is
+back. If two devices edit the same card, the last to upload wins.
+
+Whatever was already on a phone from before accounts uploads to the first
+account that signs in on it. Signing out removes the offline copy of the app;
+the home's own copy stays on the device for the next sign-in.
+
+The demo is never saved online, and off Cloudflare (`npm run dev`, `npm start`)
+a home stays on the device.
+
+R2 has to be switched on once for the Cloudflare account (dashboard → R2).
+
+## Daily limits
+
+Every photo, question, online lookup and tour is counted on the server before
+Gemini is called (`lib/limits.ts`). A close-up second look at a label counts as
+another photo request. Requests Gemini then fails still count.
+
+| Cap | Starting value | Set by |
+|---|---|---|
+| One demo | 30 a day | `DEMO_DAILY_LIMIT` |
+| All demos together | 300 a day | `ALL_DEMOS_DAILY_LIMIT` |
+| One signed-in home | 200 a day | `HOME_DAILY_LIMIT` |
+
+The caps are in `wrangler.jsonc`. Days are UTC. At a cap the app says so in one
+line and Gemini is not called. Counts are kept in the D1 database `housemate`; if
+it can't be reached, demos stop using Gemini and your own home carries on. Off
+Cloudflare (`npm run dev`, `npm start`) nothing is counted.
+
+Deploying creates the database if it doesn't exist. The Workers Builds API token
+needs **D1 → Edit** for that (Cloudflare → My Profile → API Tokens).
+
 ## How Gemini is used at runtime
 
 Gemini is called from server-side route handlers, and in the tour directly from the browser:
@@ -54,11 +120,11 @@ Gemini is called from server-side route handlers, and in the tour directly from 
 - **Without a key** the same routes return sample responses, labelled as such on
   screen (`lib/demoResponses.ts`).
 
-House details live in browser `localStorage` and photos in IndexedDB, so nothing
-needs a sign-up. "See an example home" loads a fictional house
+"See an example home" loads a fictional house
 (`lib/exampleHome.ts`). In the browser a photo becomes a 2048px copy for Gemini
 and a 1280px copy to keep; the API validates image type and size (~6MB cap).
-The server stores nothing.
+The server stores the daily use counts and signed-in
+homes (see [Saved homes](#saved-homes)).
 
 ### What goes to Google during a tour
 
@@ -68,14 +134,7 @@ picture a second, straight from the phone, so point the camera away from people
 and private papers. Gemini is told not to record people, addresses, or serial and
 document numbers, and long numbers and postcodes are stripped from what it saves.
 That cleaning covers the text on your cards, not the sound and pictures already
-sent. The pictures you keep are stored only on your phone.
-
-### Password
-
-Set `SITE_PASSWORD` (a Worker secret in production) to put one shared password
-in front of every page and API route, so strangers can't use the Gemini key.
-The browser stays signed in for 30 days; changing the password signs everyone
-out. Without it the site is open. Guesses aren't limited, so use a long one.
+sent. The pictures you keep are saved with your home (a demo keeps them in its tab).
 
 ### Cost and limits
 
@@ -86,8 +145,8 @@ used to improve Google's products.
 Tour tokens are limited with Cloudflare's rate limiter (`TOUR_LIMITER` in
 `wrangler.jsonc`), by visitor IP address. The count is kept per Cloudflare
 location and changing address gets round it, so the spend cap is the real
-protection. Off Cloudflare (`npm run dev`, `npm start`) there is no limit, and
-the app does not rate limit the other Gemini routes.
+protection. The [daily limits](#daily-limits) apply to every Gemini route,
+including the tour.
 
 Search grounding has its own limits: a paid key has a monthly free allowance
 for Gemini 3 models, and on the free tier the lookup falls back to
@@ -108,7 +167,10 @@ GEMINI_API_KEY=            # from Google AI Studio; server-side only
 GEMINI_MODEL=gemini-3.5-flash-lite   # optional override
 GEMINI_SEARCH_MODEL=       # optional; model for web lookups
 GEMINI_LIVE_MODEL=gemini-4-live      # optional; model for the tour
-SITE_PASSWORD=             # optional; password for the whole site
+GOOGLE_CLIENT_ID=          # Google sign-in client
+GOOGLE_CLIENT_SECRET=
+ALLOWED_EMAILS=            # who may sign in, separated by commas
+DEMO_KEY=                  # secret part of the demo link
 ```
 
 Without a key the app still runs, using sample responses.
@@ -128,7 +190,7 @@ npm run e2e       # browser tests on phone and desktop (API stubbed)
 ```
 
 `eval/` holds synthetic test photos (no real house) and what should be read from
-them. To score a running server that has a key:
+them. To score a running dev server (`npm run dev`) that has a key:
 
 ```bash
 node eval/run.mjs http://localhost:3000
@@ -158,9 +220,9 @@ secret is set. Each run uses Gemini quota.
   `npx opennextjs-cloudflare build && npx opennextjs-cloudflare upload`.
 - Cloudflare preview addresses (`*-housemate.*.workers.dev`) are sent with
   `X-Robots-Tag: noindex`.
-- Either way judges must be able to get in: give them the password with the
-  submission (check the rules allow it) or remove it while judging. The Gemini key must be set in production or the app falls back to
-  demo mode (which would fail Gemini runtime verification).
+- Either way judges must be able to get in: give them the demo link with the
+  submission (check the rules allow it). The Gemini key must be set in production or the app falls back to
+  sample responses (which would fail Gemini runtime verification).
 
 ## Safety
 
@@ -171,7 +233,7 @@ is fictional.
 
 ## Hackathon submission checklist
 
-- [ ] Live app URL (password shared with judges, or removed) with `GEMINI_API_KEY` set in production
+- [ ] Private demo link for judges, with `GEMINI_API_KEY` set in production
 - [ ] Public GitHub repository (this code) — confirm no `.env` files are committed
 - [ ] Project title + one-line pitch (≤150 chars), e.g. "Housemate — photograph your house; it remembers where everything is, how it works, and whether that damp patch is serious." *(count before submitting)*
 - [ ] Project description: problem, who it helps, how it works
