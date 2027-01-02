@@ -190,16 +190,17 @@ test("asking to clean takes the view now, and does not claim it is done", () => 
     "data:view",
     cleanCall("1", { request: "Remove the clutter from the table", room: "dining room" })
   );
-  assert.deepEqual(clean, { still: "data:view", room: "Kitchen", request: "Remove the clutter from the table", mode: "tidy" });
+  assert.deepEqual(clean, { still: "data:view", room: "Kitchen", request: "Remove the clutter from the table", mode: "tidy", style: "bright" });
   assert.match(results[0].response.result, /not ready/);
   assert.equal(log.room, "Kitchen"); // only start_room moves rooms
   assert.deepEqual(log.things, []);
 });
 
 test("a room said with the first clean names it, and can be taken back", () => {
-  const { clean, log } = cleanWith(newLog(), "data:view", cleanCall("1", { request: "Stage it", mode: "staged", room: "the lounge" }));
+  const { clean, log } = cleanWith(newLog(), "data:view", cleanCall("1", { request: "Stage it", mode: "staged", style: "cosy", room: "the lounge" }));
   assert.equal(clean?.room, "Lounge");
   assert.equal(clean?.mode, "staged");
+  assert.equal(clean?.style, "cosy");
   assert.equal(log.room, "Lounge");
   assert.equal(cancelCalls(log, ["1"]).room, "");
 });

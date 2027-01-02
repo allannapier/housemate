@@ -25,7 +25,7 @@ export function useTourCleans() {
       setCleans((list) => list.map((c) => (c.still === job.still ? { ...c, ...result } : c)));
     requestCleaned(
       job.still,
-      { ...roomFacts({ name: job.room }, records), mode: job.mode, style: "bright", request: job.request },
+      { ...roomFacts({ name: job.room }, records), mode: job.mode, style: job.style, request: job.request },
       AbortSignal.timeout(LIMIT)
     )
       .then((after) => settle({ after }))

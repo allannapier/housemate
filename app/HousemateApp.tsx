@@ -210,20 +210,21 @@ export default function App({ email, demoId }: Props) {
       const added: Room[] = [];
       for (const room of rooms) {
         const shots = [];
-        let mode: Room["mode"] = "tidy";
+        /** How the chosen photo was cleaned, if it was asked for, so that the card shows it. */
+        let setting: Partial<Pick<Room, "mode" | "style">> = {};
         for (const [i, url] of room.urls.entries()) {
           const shot = newShot(await store(url));
           const clean = cleans.find((c) => c.still === url);
           if (clean) {
             shot.ask = clean.request || undefined;
             if (clean.after) {
-              shot.cleaned[variantOf({ mode: clean.mode, style: "bright" })] = { id: await store(clean.after) };
+              shot.cleaned[variantOf(clean)] = { id: await store(clean.after) };
             }
-            if (i === room.chosen) mode = clean.mode;
+            if (i === room.chosen) setting = { mode: clean.mode, style: clean.style };
           }
           shots.push(shot);
         }
-        added.push({ ...newRoom(room.name.trim(), shots, shots[room.chosen].id), mode });
+        added.push({ ...newRoom(room.name.trim(), shots, shots[room.chosen].id), ...setting });
       }
       // Discarded with the back button while the photos were being stored.
       if (nothingUnsaved()) return dropPhotos();

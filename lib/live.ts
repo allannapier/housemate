@@ -5,7 +5,7 @@
 import { capitalise, roomFrom } from "./home";
 import { tourPrompt } from "./prompts";
 import { redactItem } from "./redact";
-import type { Mode } from "./shoot";
+import { STYLES, type Mode, type Style } from "./shoot";
 import type { RecordKind } from "./types";
 
 export const INPUT_RATE = 16_000;
@@ -69,6 +69,7 @@ export function sessionSetup(model: string) {
                 enum: ["tidy", "staged"],
                 description: "staged only if they ask for the room to be styled or staged, otherwise tidy",
               },
+              style: { type: "STRING", enum: STYLES.map((s) => s.id), description: "For staged: the look they ask for" },
               ...ROOM_FIELD,
             },
             ["request"]
@@ -151,6 +152,7 @@ export interface CleanJob {
   room: string;
   request: string;
   mode: Mode;
+  style: Style;
 }
 
 /** What has been saved so far, and how to take back each call. */
@@ -197,7 +199,12 @@ function fieldsFrom(args: Record<string, unknown>): Partial<Thing> {
  * before it speaks. `still` is kept with anything saved; a correction keeps the first one.
  * `view` is a full-size photo of the camera now, for cleaning. The cleaning is not waited for.
  */
-export function runCalls(log: Log, calls: Call[], still?: string, view?: string): { log: Log; reply: string; clean?: CleanJob } {
+export function runCalls(
+  log: Log,
+  calls: Call[],
+  still?: string,
+  view?: string
+): { log: Log; reply: string; clean?: CleanJob } {
   let { things, last, room } = log;
   const undo = { ...log.undo };
   let clean: CleanJob | undefined;
@@ -228,6 +235,7 @@ export function runCalls(log: Log, calls: Call[], still?: string, view?: string)
           room,
           request: redactItem(str(args.request, 200)),
           mode: args.mode === "staged" ? "staged" : "tidy",
+          style: STYLES.find((s) => s.id === args.style)?.id ?? "bright",
         };
         response = { result: "photo taken, now being cleaned. It is not ready yet.", room: room || undefined };
       } else {

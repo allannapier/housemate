@@ -57,7 +57,8 @@ export const newRoom = (name: string, shots: Shot[], chosen = shots[0].id): Room
 });
 
 export const chosenShot = (room: Room): Shot => room.shots.find((s) => s.id === room.chosen) ?? room.shots[0];
-export const variantOf = (room: Pick<Room, "mode" | "style">): Variant => (room.mode === "tidy" ? "tidy" : `staged:${room.style}`);
+export const variantOf = (room: Pick<Room, "mode" | "style">): Variant =>
+  room.mode === "tidy" ? "tidy" : `staged:${room.style}`;
 export const cleanedOf = (room: Room): Picture | undefined => chosenShot(room).cleaned[variantOf(room)];
 
 const AUTO_NAME = /^Room \d+$/;
