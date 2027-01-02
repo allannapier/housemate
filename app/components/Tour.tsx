@@ -16,9 +16,12 @@ import {
   toBase64,
   videoMessage,
   type Capture,
+  type CleanJob,
 } from "@/lib/live";
 import { filmedRooms, nameRoom, offer, pin, wouldKeep, type FilmedRoom } from "@/lib/frames";
 import { ROOM_NAMES } from "@/lib/shoot";
+import { isCleaning, type TourClean } from "@/lib/useTourCleans";
+import BeforeAfter from "./showhome/BeforeAfter";
 import GeminiNote from "./GeminiNote";
 import Icon from "./Icon";
 
@@ -39,6 +42,8 @@ interface Events {
   room: (name: string) => void;
   /** Everything captured so far, after a change. */
   things: (things: Capture[]) => void;
+  /** A photo has been taken to be cleaned. */
+  clean: (job: CleanJob) => void;
   /** The tour stopped by itself, not because stop() was called. */
   ended: (why: string) => void;
 }
@@ -79,6 +84,8 @@ function openSession(video: HTMLVideoElement, on: Events) {
   const frames: { url: string; score: number }[] = [];
   const full = document.createElement("canvas");
   let rooms: FilmedRoom[] = [];
+  /** The photos taken to be cleaned. */
+  const toClean: CleanJob[] = [];
 
   /** The camera's view now, at the size room stills are kept. */
   function fullStill(): string {
@@ -204,10 +211,19 @@ function openSession(video: HTMLVideoElement, on: Events) {
     if (message.turnComplete) turnOver = true;
     if (message.calls.length) {
       const still = [...frames].sort((a, b) => b.score - a.score)[0]?.url;
-      const done = runCalls(log, message.calls, still);
+      // A fresh full-size photo, not a frame from a few seconds ago.
+      const asked = message.calls.some((c) => c.name === "clean_photo") && video.videoWidth;
+      const done = runCalls(log, message.calls, still, asked ? fullStill() : undefined);
       changeLog(done.log);
       on.things(log.things);
       send(done.reply);
+      if (done.clean) {
+        const kept = pin(rooms, done.clean.room, { url: done.clean.still, score: 0, at: Date.now() });
+        rooms = kept.rooms;
+        const job = { ...done.clean, room: kept.name };
+        toClean.push(job);
+        on.clean(job);
+      }
     }
     if (message.cancelled.length) {
       changeLog(cancelCalls(log, message.cancelled));
@@ -288,7 +304,19 @@ function openSession(video: HTMLVideoElement, on: Events) {
     fail(NO_START);
   });
 
-  return { stop, shutter, rooms: () => filmedRooms(rooms) };
+  /** The rooms to offer. A photo being cleaned is always among them, and is the one offered. */
+  function offered() {
+    return filmedRooms(rooms).map(({ name, frames }) => {
+      const asked = toClean.filter((c) => c.room === name).map((c) => c.still);
+      const urls = frames.map((f) => f.url);
+      // Later photos of the room may have pushed it out.
+      urls.push(...asked.filter((still) => !urls.includes(still)));
+      const chosen = Math.max(0, urls.indexOf(asked[asked.length - 1]));
+      return { id: name, name, urls, chosen };
+    });
+  }
+
+  return { stop, shutter, rooms: offered };
 }
 
 /** A room as filmed, waiting to be checked. */
@@ -309,13 +337,17 @@ interface Props {
   /** Why saving failed. */
   error: string | null;
   onThings: (things: Capture[]) => void;
+  /** The photos asked to be cleaned, oldest first. */
+  cleans: TourClean[];
+  onClean: (job: CleanJob) => void;
   /** Add the history entry for a running tour, so that Back ends it. */
   onStart: () => void;
   onSave: () => void;
   onClose: () => void;
 }
 
-export default function Tour({ things, rooms, saving, error, onThings, onRooms, onStart, onSave, onClose }: Props) {
+export default function Tour(props: Props) {
+  const { things, rooms, cleans, saving, error, onThings, onRooms, onClean, onStart, onSave, onClose } = props;
   const [phase, setPhase] = useState<"intro" | "starting" | "live" | "ended">("intro");
   const [why, setWhy] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
@@ -332,9 +364,7 @@ export default function Tour({ things, rooms, saving, error, onThings, onRooms, 
     running.current = false;
     session.current?.stop();
     if (wasLive.current && session.current) {
-      onRooms(
-        session.current.rooms().map((r) => ({ id: r.name, name: r.name, urls: r.frames.map((f) => f.url), chosen: 0 }))
-      );
+      onRooms(session.current.rooms());
     }
     setWhy(reason);
     setPhase(wasLive.current ? "ended" : "intro");
@@ -377,6 +407,7 @@ export default function Tour({ things, rooms, saving, error, onThings, onRooms, 
         caption: setCaption,
         room: setRoom,
         things: onThings,
+        clean: onClean,
         ended: finish,
       });
     } catch {
@@ -392,6 +423,10 @@ export default function Tour({ things, rooms, saving, error, onThings, onRooms, 
     const to = session.current?.shutter();
     if (to) setKept(`Kept a photo of ${to}.`);
   };
+  const latestClean = cleans[cleans.length - 1];
+  const cleanFor = (r: Filmed) => cleans.find((c) => c.still === r.urls[r.chosen]);
+  // Saving waits, so that a picture on its way isn't lost.
+  const cleaning = cleans.some((c) => isCleaning(c) && rooms.some((r) => r.urls.includes(c.still)));
   const change = (number: number, patch: Partial<Capture>) =>
     onThings(things.map((t) => (t.number === number ? { ...t, ...patch } : t)));
 
@@ -403,11 +438,18 @@ export default function Tour({ things, rooms, saving, error, onThings, onRooms, 
           {phase === "starting" && <p className="caption" role="status">Connecting to Gemini…</p>}
           {phase === "live" && (
             <p className="caption" aria-live="polite">
-              {caption || "Say which room you’re in, or tap Take photo. Hold the phone sideways."}
+              {caption || "Say which room you’re in, or “tidy this up” to clean what you see. Hold the phone sideways."}
             </p>
           )}
           {room && <p className="filming">Filming: {room}</p>}
           {kept && <p className="filming" role="status">{kept}</p>}
+          {latestClean && (
+            <p className="filming" role="status">
+              {isCleaning(latestClean)
+                ? `Cleaning your photo of ${latestClean.room}…`
+                : latestClean.error || `Cleaned ${latestClean.room}. End the tour to see it.`}
+            </p>
+          )}
           <SavedList things={things} />
           <button className="btn sec" onClick={takePhoto} disabled={phase !== "live"}>
             <Icon name="camera" />
@@ -430,7 +472,7 @@ export default function Tour({ things, rooms, saving, error, onThings, onRooms, 
             {why && <p className="error" role="alert">{why}</p>}
             {!review ? (
               <>
-                <p>Walk room to room. Talking is optional: “this is the kitchen”.</p>
+                <p>Walk room to room. Talking is optional: “this is the kitchen”, or “clear the table”.</p>
                 <p className="muted">
                   Your camera and voice go to Google while you film. Room photos stay on this phone until you clean them.
                 </p>
@@ -461,10 +503,7 @@ export default function Tour({ things, rooms, saving, error, onThings, onRooms, 
                             <Icon name="close" size={20} />
                           </button>
                         </div>
-                        <div className="compare">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={r.urls[r.chosen]} alt={`${r.name} photo`} />
-                        </div>
+                        <RoomPhoto name={r.name} url={r.urls[r.chosen]} clean={cleanFor(r)} />
                         {r.urls.length > 1 && (
                           <div className="shots">
                             {r.urls.map((url, i) => (
@@ -544,10 +583,10 @@ export default function Tour({ things, rooms, saving, error, onThings, onRooms, 
               <button
                 className="btn"
                 onClick={onSave}
-                disabled={saving || things.some((t) => !t.name.trim()) || rooms.some((r) => !r.name.trim())}
+                disabled={saving || cleaning || things.some((t) => !t.name.trim()) || rooms.some((r) => !r.name.trim())}
               >
                 <Icon name="check" />
-                Save all
+                {cleaning ? "Cleaning…" : "Save all"}
               </button>
             ) : (
               <button className="btn" onClick={start}>{review ? "Start again" : "Start"}</button>
@@ -555,6 +594,28 @@ export default function Tour({ things, rooms, saving, error, onThings, onRooms, 
           </footer>
         </div>
       )}
+    </>
+  );
+}
+
+/** A filmed photo, with the cleaned one beside it if it was asked for. */
+function RoomPhoto({ name, url, clean }: { name: string; url: string; clean?: TourClean }) {
+  if (clean?.after) return <BeforeAfter before={url} after={clean.after} name={name} mark="AI-staged" />;
+  return (
+    <>
+      <div className="stage">
+        <div className="compare">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={url} alt={`${name} photo`} />
+        </div>
+        {clean && isCleaning(clean) && (
+          <div className="reading" role="status">
+            <span className="spinner" />
+            Gemini is cleaning this room…
+          </div>
+        )}
+      </div>
+      {clean?.error && <p className="error" role="alert">{clean.error}</p>}
     </>
   );
 }

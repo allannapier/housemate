@@ -463,6 +463,74 @@ test("rooms are named by voice or started with the shutter, then saved to be cle
   await expect(page.getByRole("region", { name: "Room 1" })).toBeVisible();
 });
 
+/** Answer the cleaning route when told to, recording what was sent. */
+async function fakeClean(page: Page) {
+  const sent: any[] = [];
+  let answer!: (response: object) => void;
+  const answered = new Promise<object>((done) => (answer = done));
+  await page.route("**/api/clean", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill(await answered);
+  });
+  return { sent, answer };
+}
+
+const askToClean = (google: Google) =>
+  google.say({
+    toolCall: {
+      functionCalls: [{ id: "clean", name: "clean_photo", args: { request: "Remove the clutter from the table", room: "kitchen" } }],
+    },
+  });
+
+test("asked to clear the table, it takes a photo and cleans it without a tap", async ({ page }) => {
+  const google = await fakeGemini(page);
+  const clean = await fakeClean(page);
+  await startTour(page);
+  await live(page);
+  await expect.poll(() => google.of("video").length).toBeGreaterThan(0);
+
+  askToClean(google);
+  await expect(page.getByText("Cleaning your photo of Kitchen…")).toBeVisible();
+  await expect.poll(() => google.replies().length).toBe(1); // Gemini isn't kept waiting for the picture
+  await expect.poll(() => clean.sent.length).toBe(1);
+  expect(clean.sent[0]).toMatchObject({ room: "Kitchen", mode: "tidy", request: "Remove the clutter from the table" });
+
+  await end(page);
+  await atReview(page);
+  await expect(page.getByRole("button", { name: "Cleaning…" })).toBeDisabled();
+
+  // Any real picture will do for the cleaned one: the one sent.
+  clean.answer({ json: { imageBase64: clean.sent[0].imageBase64, mimeType: "image/jpeg" } });
+  await expect(filmedRooms(page).getByRole("img", { name: "Kitchen after" })).toBeVisible();
+  await expect(filmedRooms(page).getByText("AI-staged")).toBeVisible();
+  await saveAll(page).click();
+
+  const kitchen = page.getByRole("region", { name: "Kitchen" });
+  await expect(kitchen.getByRole("img", { name: "Kitchen after" })).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
+  await expect(kitchen.getByRole("button", { name: "Regenerate" })).toBeVisible();
+  expect(clean.sent).toHaveLength(1); // not paid for twice
+});
+
+test("if that cleaning fails, the photo is kept and Clean still asks for the same", async ({ page }) => {
+  const google = await fakeGemini(page);
+  const clean = await fakeClean(page);
+  await startTour(page);
+  await live(page);
+  await expect.poll(() => google.of("video").length).toBeGreaterThan(0);
+
+  askToClean(google);
+  clean.answer({ status: 503, json: { error: "Photo cleaning isn’t available on this Gemini key." } });
+  await expect(page.getByText("Photo cleaning isn’t available")).toBeVisible();
+  await end(page);
+  await atReview(page);
+  await expect(filmedRooms(page).getByRole("alert")).toContainText("isn’t available");
+  await saveAll(page).click();
+
+  await page.getByRole("region", { name: "Kitchen" }).getByRole("button", { name: "Clean", exact: true }).click();
+  await expect.poll(() => clean.sent.length).toBe(2);
+  expect(clean.sent[1].request).toBe("Remove the clutter from the table");
+});
+
 test("the tour's code is only loaded on tap", async ({ page }) => {
   const scripts: Promise<string>[] = [];
   page.on("response", (res) => {

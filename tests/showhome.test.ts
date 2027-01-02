@@ -79,6 +79,15 @@ test("cleaning sends the photo and the truth rules, and asks Google not to keep 
   assert.match(prompt, /TIDY/);
 });
 
+test("what the owner asked to have cleared is passed on, under the truth rules", async () => {
+  const sent = gemini(picture);
+  await clean(post("/api/clean", { ...photo, request: "Remove the clutter from the table" }));
+  const prompt = sent[0].body.input[0].text;
+  assert.match(prompt, /as far as the rules above allow/);
+  assert.match(prompt, /"Remove the clutter from the table"/);
+  assert.doesNotMatch(cleaningPrompt({ room: "Hall", mode: "tidy", style: "bright", keep: [], defects: [] }), /owner asked/);
+});
+
 test("staged mode adds only generic styling, in the chosen style", () => {
   const prompt = cleaningPrompt({ room: "Bedroom", mode: "staged", style: "scandi", keep: [], defects: [] });
   assert.match(prompt, /Never add furniture or appliances/);
@@ -244,6 +253,16 @@ test("filming a room again retakes it, and the example makes way", () => {
   assert.deepEqual(shoot.rooms.map((r) => r.name), ["Kitchen", "Room 1", "Room 2"]);
   assert.equal(shoot.rooms[0].chosen, "c");
   assert.deepEqual(photoIds(shoot.rooms[0]), ["c", "a"]);
+});
+
+test("a still that arrives cleaned brings its setting to a room already there", () => {
+  const before = addRooms(emptyShoot(), [newRoom("Kitchen", [newShot("a")])]);
+  const plain = addRooms(before, [{ ...newRoom("Kitchen", [newShot("b")]), mode: "staged" }]);
+  assert.equal(plain.rooms[0].mode, "tidy");
+  const cleaned = { ...newShot("c"), cleaned: { "staged:bright": { id: "d" } } };
+  const after = addRooms(before, [{ ...newRoom("Kitchen", [cleaned]), mode: "staged" }]);
+  assert.equal(after.rooms[0].mode, "staged");
+  assert.equal(cleanedOf(after.rooms[0])?.id, "d");
 });
 
 test("a cleaned picture stays with the still it was made from", () => {

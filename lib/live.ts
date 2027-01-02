@@ -5,6 +5,7 @@
 import { capitalise, roomFrom } from "./home";
 import { tourPrompt } from "./prompts";
 import { redactItem } from "./redact";
+import { STYLES, type Mode, type Style } from "./shoot";
 import type { RecordKind } from "./types";
 
 export const INPUT_RATE = 16_000;
@@ -57,6 +58,21 @@ export function sessionSetup(model: string) {
             "Correct something already saved on this tour.",
             { number: { type: "INTEGER", description: "The number save_item returned for it" }, ...FIELDS },
             ["number"]
+          ),
+          declare(
+            "clean_photo",
+            "Take a still photo of what the camera sees now and clean it. Use whenever the owner asks to clean, tidy, clear, remove or stage something.",
+            {
+              request: { type: "STRING", description: "What the owner asked for, e.g. Remove the clutter from the table" },
+              mode: {
+                type: "STRING",
+                enum: ["tidy", "staged"],
+                description: "staged only if they ask for the room to be styled or staged, otherwise tidy",
+              },
+              style: { type: "STRING", enum: STYLES.map((s) => s.id), description: "For staged: the look they ask for" },
+              ...ROOM_FIELD,
+            },
+            ["request"]
           ),
         ],
       },
@@ -128,6 +144,17 @@ export function readMessage(raw: string): LiveMessage {
   };
 }
 
+/** A photo to be cleaned, as asked for on the tour. */
+export interface CleanJob {
+  /** The photo taken of the view, a JPEG data URL. */
+  still: string;
+  /** Empty if no room has been named. */
+  room: string;
+  request: string;
+  mode: Mode;
+  style: Style;
+}
+
 /** What has been saved so far, and how to take back each call. */
 export interface Log {
   things: Capture[];
@@ -170,10 +197,17 @@ function fieldsFrom(args: Record<string, unknown>): Partial<Thing> {
 /**
  * Apply Gemini's calls. The reply has one result for every call: Gemini waits for it
  * before it speaks. `still` is kept with anything saved; a correction keeps the first one.
+ * `view` is a full-size photo of the camera now, for cleaning. The cleaning is not waited for.
  */
-export function runCalls(log: Log, calls: Call[], still?: string): { log: Log; reply: string } {
+export function runCalls(
+  log: Log,
+  calls: Call[],
+  still?: string,
+  view?: string
+): { log: Log; reply: string; clean?: CleanJob } {
   let { things, last, room } = log;
   const undo = { ...log.undo };
+  let clean: CleanJob | undefined;
 
   const functionResponses = calls.map(({ id, name, args }) => {
     let response: object = { error: "There is no such function." };
@@ -186,6 +220,26 @@ export function runCalls(log: Log, calls: Call[], still?: string): { log: Log; r
         response = { result: "filming", room };
       } else {
         response = { error: "Say which room it is." };
+      }
+    } else if (name === "clean_photo") {
+      if (view) {
+        // A room said here counts only when none has been: start_room is what moves rooms.
+        const said = room ? "" : saidRoom(str(args.room, 60));
+        if (said) {
+          undo[id] = { room };
+          room = said;
+        }
+        // One photo of one view, however many times it is asked for at once.
+        clean ??= {
+          still: view,
+          room,
+          request: redactItem(str(args.request, 200)),
+          mode: args.mode === "staged" ? "staged" : "tidy",
+          style: STYLES.find((s) => s.id === args.style)?.id ?? "bright",
+        };
+        response = { result: "photo taken, now being cleaned. It is not ready yet.", room: room || undefined };
+      } else {
+        response = { error: "The camera isn’t ready. Ask them to try again." };
       }
     } else if (name === "save_item") {
       const thing: Capture = {
@@ -224,7 +278,8 @@ export function runCalls(log: Log, calls: Call[], still?: string): { log: Log; r
     return { id, name, response };
   });
 
-  return { log: { things, last, room, undo }, reply: JSON.stringify({ toolResponse: { functionResponses } }) };
+  const reply = JSON.stringify({ toolResponse: { functionResponses } });
+  return { log: { things, last, room, undo }, reply, clean };
 }
 
 /** Gemini has withdrawn these calls: drop what they saved and put back what they changed. */

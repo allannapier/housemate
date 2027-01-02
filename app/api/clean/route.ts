@@ -37,6 +37,7 @@ export async function POST(req: NextRequest) {
     style: STYLES.find((s) => s.id === body.style)?.id ?? "bright",
     keep: list(body.keep),
     defects: list(body.defects),
+    request: text(body.request, 200),
   });
 
   try {

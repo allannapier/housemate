@@ -177,3 +177,39 @@ test("only preview addresses are kept out of search engines", () => {
   assert.doesNotMatch("housemate.someone.workers.dev", preview);
   assert.doesNotMatch("housemate.example.com", preview);
 });
+
+const cleanCall = (id: string, args: object) => save(id, args, "clean_photo");
+const cleanWith = (log: Log, view: string | undefined, ...calls: object[]) => {
+  const done = runCalls(log, readMessage(toolCall(...calls)).calls, "data:still", view);
+  return { ...done, results: JSON.parse(done.reply).toolResponse.functionResponses };
+};
+
+test("asking to clean takes the view now, and does not claim it is done", () => {
+  const { clean, results, log } = cleanWith(
+    { ...newLog(), room: "Kitchen" },
+    "data:view",
+    cleanCall("1", { request: "Remove the clutter from the table", room: "dining room" })
+  );
+  assert.deepEqual(clean, { still: "data:view", room: "Kitchen", request: "Remove the clutter from the table", mode: "tidy", style: "bright" });
+  assert.match(results[0].response.result, /not ready/);
+  assert.equal(log.room, "Kitchen"); // only start_room moves rooms
+  assert.deepEqual(log.things, []);
+});
+
+test("a room said with the first clean names it, and can be taken back", () => {
+  const { clean, log } = cleanWith(newLog(), "data:view", cleanCall("1", { request: "Stage it", mode: "staged", style: "cosy", room: "the lounge" }));
+  assert.equal(clean?.room, "Lounge");
+  assert.equal(clean?.mode, "staged");
+  assert.equal(clean?.style, "cosy");
+  assert.equal(log.room, "Lounge");
+  assert.equal(cancelCalls(log, ["1"]).room, "");
+});
+
+test("one photo is taken however many times it is asked at once, and none without a camera", () => {
+  const twice = cleanWith(newLog(), "data:view", cleanCall("1", { request: "Table" }), cleanCall("2", { request: "Floor" }));
+  assert.equal(twice.clean?.request, "Table");
+  assert.equal(twice.results.length, 2);
+  const blind = cleanWith(newLog(), undefined, cleanCall("1", { request: "Table" }));
+  assert.equal(blind.clean, undefined);
+  assert.ok(blind.results[0].response.error);
+});
