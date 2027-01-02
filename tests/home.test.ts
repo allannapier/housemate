@@ -9,7 +9,7 @@ import { applyChanges, changes, hasChanges, noEntries, type Entries } from "@/li
 import type { HouseRecord } from "@/lib/types";
 import { bind, d1, r2, unbind } from "./fakes";
 
-const ENV = { GOOGLE_CLIENT_SECRET: "client-secret", ALLOWED_EMAILS: "me@example.com, you@example.com", DEMO_KEY: "judges" };
+const ENV = { GOOGLE_CLIENT_ID: "client-id", GOOGLE_CLIENT_SECRET: "client-secret", ALLOWED_EMAILS: "me@example.com, you@example.com", DEMO_KEY: "judges" };
 const ME = "me@example.com";
 const YOU = "you@example.com";
 let photos: ReturnType<typeof r2>;

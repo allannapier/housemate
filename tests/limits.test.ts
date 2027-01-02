@@ -11,11 +11,12 @@ import type { Database } from "@/lib/limits";
 
 const ENV = {
   GEMINI_API_KEY: "test-key",
+  GOOGLE_CLIENT_ID: "client-id",
   GOOGLE_CLIENT_SECRET: "client-secret",
   ALLOWED_EMAILS: "me@example.com, friend@example.com",
   DEMO_KEY: "judges",
 };
-const LIMITS = ["DEMO_DAILY_LIMIT", "ALL_DEMOS_DAILY_LIMIT", "HOME_DAILY_LIMIT"];
+const LIMITS = ["DEMO_DAILY_LIMIT", "ALL_DEMOS_DAILY_LIMIT", "HOME_DAILY_LIMIT", "VISITOR_DAILY_LIMIT", "ALL_VISITORS_DAILY_LIMIT"];
 /** Where OpenNext puts the Worker's bindings. */
 const cloudflare = Symbol.for("__cloudflare-context__");
 const bind = (env: object) => ((globalThis as any)[cloudflare] = { env }); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -64,9 +65,9 @@ const ROUTES = {
   tour: [tourToken, {}],
 } as const;
 
-async function send(route: keyof typeof ROUTES, session: Session | null, body?: object) {
+async function send(route: keyof typeof ROUTES, session: Session | null, body?: object, address = "203.0.113.1") {
   const [post, usual] = ROUTES[route];
-  const headers: Record<string, string> = { origin: "http://test" };
+  const headers: Record<string, string> = { origin: "http://test", "cf-connecting-ip": address };
   if (session) headers.cookie = `${SESSION_COOKIE}=${await signSession(session)}`;
   const res = await post(
     new NextRequest("http://test/api", { method: "POST", body: JSON.stringify(body ?? usual), headers })
@@ -154,4 +155,32 @@ test("when use can't be counted, demos stop and the owner carries on", async (t)
     assert.equal((await send("photo", demo("a"))).status, 503);
     assert.equal((await send("photo", home())).status, 200);
   }
+});
+
+test("with no sign-in, each address has its own cap and all share another", async () => {
+  delete process.env.GOOGLE_CLIENT_SECRET;
+  process.env.VISITOR_DAILY_LIMIT = "2";
+  process.env.ALL_VISITORS_DAILY_LIMIT = "3";
+  const from = (address: string) => send("photo", null, undefined, address);
+  assert.equal((await from("198.51.100.7")).status, 200);
+  assert.equal((await from("198.51.100.7")).status, 200);
+  assert.deepEqual(await from("198.51.100.7"), { status: 429, error: "You’ve reached today’s limit. Try again tomorrow." });
+  assert.equal((await from("198.51.100.8")).status, 200);
+  assert.deepEqual(await from("198.51.100.9"), {
+    status: 429,
+    error: "Showhome has reached today’s limit. Try again tomorrow.",
+  });
+  assert.equal(calls, 3);
+  // Addresses themselves are never stored.
+  const scopes = sqlite.prepare("SELECT scope FROM gemini_usage").all().map((row) => String(row.scope));
+  assert.ok(scopes.some((s) => /^visitor:[0-9a-f]{24}$/.test(s)));
+  assert.ok(!scopes.some((s) => s.includes("198.51")));
+});
+
+test("with no sign-in, nothing reaches Gemini uncounted", async (t) => {
+  t.mock.method(console, "error", () => {});
+  delete process.env.GOOGLE_CLIENT_SECRET;
+  bind({});
+  assert.equal((await send("photo", null)).status, 503);
+  assert.equal(calls, 0);
 });

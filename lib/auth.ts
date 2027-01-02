@@ -1,6 +1,7 @@
 /**
- * Who may use the site. A session is a signed cookie: either an approved Google account,
- * or a demo started from the private demo link.
+ * Who may use the site. With no Google sign-in client set up, anyone may, within the daily
+ * limits. With one, a session is needed: a signed cookie for either an approved Google
+ * account, or a demo started from the private demo link.
  *
  * GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET  the Google sign-in client
  * ALLOWED_EMAILS                           who may sign in, separated by commas
@@ -18,8 +19,8 @@ export type Session =
 
 export const googleConfigured = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
-/** With nothing set up, only `next dev` is open. A built site is always closed. */
-export const openForDevelopment = () => process.env.NODE_ENV === "development" && !process.env.GOOGLE_CLIENT_SECRET;
+/** Nobody could sign in, so nobody is asked to. */
+export const openToAll = () => !googleConfigured();
 
 export function approved(email: string): boolean {
   const list = (process.env.ALLOWED_EMAILS ?? "").toLowerCase().split(/[\s,;]+/);
