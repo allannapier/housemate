@@ -129,6 +129,13 @@ export function setPhotoSource(source?: Download) {
   download = source;
 }
 
+const hasPhoto = async (id: string) => (await withStore("readonly", (s) => s.count(id))) > 0;
+
+/** Make sure this device has a copy, without reading one it already has. */
+export async function keepPhoto(id: string) {
+  if (!(await hasPhoto(id))) await showPhoto(id);
+}
+
 /** A photo from this device, or from the saved home if it was taken on another one. */
 export function showPhoto(id: string): Promise<string | undefined> {
   let wanted = downloading.get(id);

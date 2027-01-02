@@ -53,6 +53,28 @@ is open while they are not, so local work and the Gemini eval need no account.
 Removing an address from `ALLOWED_EMAILS` signs that account out, and changing
 `DEMO_KEY` ends every demo.
 
+## Saved homes
+
+A signed-in home is saved online and appears on any device where that account
+signs in. Records and reminders are in the D1 database `housemate`, photos in
+the R2 bucket `housemate-photos`, both filed under a home rather than a person
+so that a home can be shared later. The server works out whose home it is from
+the sign-in session only.
+
+The device keeps its own copy (`localStorage` and IndexedDB), and a service
+worker keeps the app itself, so cards and photos such as the fuse box and
+stopcock open without signal. Changes made offline upload when the signal is
+back. If two devices edit the same card, the last to upload wins.
+
+Whatever was already on a phone from before accounts uploads to the first
+account that signs in on it. Signing out removes the offline copy of the app;
+the home's own copy stays on the device for the next sign-in.
+
+The demo is never saved online, and off Cloudflare (`npm run dev`, `npm start`)
+a home stays on the device.
+
+R2 has to be switched on once for the Cloudflare account (dashboard → R2).
+
 ## Daily limits
 
 Every photo, question, online lookup and tour is counted on the server before
@@ -98,10 +120,11 @@ Gemini is called from server-side route handlers, and in the tour directly from 
 - **Without a key** the same routes return sample responses, labelled as such on
   screen (`lib/demoResponses.ts`).
 
-House details live in browser `localStorage` and photos in IndexedDB. "See an example home" loads a fictional house
+"See an example home" loads a fictional house
 (`lib/exampleHome.ts`). In the browser a photo becomes a 2048px copy for Gemini
 and a 1280px copy to keep; the API validates image type and size (~6MB cap).
-The server stores only the daily use counts.
+The server stores the daily use counts and signed-in
+homes (see [Saved homes](#saved-homes)).
 
 ### What goes to Google during a tour
 
@@ -111,7 +134,7 @@ picture a second, straight from the phone, so point the camera away from people
 and private papers. Gemini is told not to record people, addresses, or serial and
 document numbers, and long numbers and postcodes are stripped from what it saves.
 That cleaning covers the text on your cards, not the sound and pictures already
-sent. The pictures you keep are stored only on your phone.
+sent. The pictures you keep are saved with your home (a demo keeps them in its tab).
 
 ### Cost and limits
 

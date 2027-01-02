@@ -6,7 +6,7 @@ import { applyChanges, changes, hasChanges, noEntries, type Entries } from "./ch
 import { CloudError, downloadPhoto, syncHome, uploadPhotos } from "./cloud";
 import { addRecords, emptyHome, upgradeV1 } from "./home";
 import { keepForOffline } from "./offline";
-import { choosePhotoStore, setPhotoSource, showPhoto } from "./photos";
+import { choosePhotoStore, keepPhoto, setPhotoSource } from "./photos";
 import type { Home } from "./types";
 
 /** A home from before accounts, and still where `next dev` without sign-in keeps it. */
@@ -76,8 +76,7 @@ export function useHome(account?: string, demoId?: string) {
   const sync = useCallback(async () => {
     const sent = latest.current;
     // The example home is made up, and is never saved.
-    if (!account || busy.current || !sent) return;
-    if (sent.example) return setSaved((s) => (s === "loading" ? "local" : s));
+    if (!account || busy.current || !sent || sent.example) return;
     busy.current = true;
     try {
       const mine = changes(base.current, sent);
@@ -92,7 +91,7 @@ export function useHome(account?: string, demoId?: string) {
       setSaved("online");
       // Keep every photo here too, so that cards can be seen without signal.
       void (async () => {
-        for (const { photoId } of server.records) if (photoId) await showPhoto(photoId).catch(() => {});
+        for (const { photoId } of server.records) if (photoId) await keepPhoto(photoId).catch(() => {});
       })();
     } catch (err) {
       const status = err instanceof CloudError ? err.status : 0;
@@ -135,7 +134,7 @@ export function useHome(account?: string, demoId?: string) {
     } catch {
       /* storage unavailable */
     }
-    if (!pulled.current || (!home.example && hasChanges(changes(base.current, home)))) {
+    if (!home.example && (!pulled.current || hasChanges(changes(base.current, home)))) {
       pulled.current = true;
       sync();
     }
