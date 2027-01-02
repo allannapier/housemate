@@ -571,7 +571,7 @@ test("the first screen only gains the tour button, and nothing goes to Google be
     "content",
     "Photograph a drawer, the boiler or the fuse box. Housemate reads the photo and remembers what’s there."
   );
-  await expect(page.getByRole("button")).toHaveText(["Add a photo", "Tour my home", "See an example home"]);
+  await expect(page.getByRole("button")).toHaveText(["Sign out", "Add a photo", "Tour my home", "See an example home"]);
 
   await page.getByRole("button", { name: "Tour my home" }).click();
   await expect(page.getByText("Your camera and voice go to Google while the tour runs.")).toBeVisible();

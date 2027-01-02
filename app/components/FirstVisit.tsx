@@ -3,16 +3,19 @@ import Icon from "./Icon";
 import Logo from "./Logo";
 
 interface Props {
+  /** Sign out, or leave the demo. */
+  account: React.ReactNode;
   onAdd: () => void;
   onTour: () => void;
   onExample: () => void;
 }
 
-export default function FirstVisit({ onAdd, onTour, onExample }: Props) {
+export default function FirstVisit({ account, onAdd, onTour, onExample }: Props) {
   return (
     <div className="screen">
       <header className="bar">
         <Logo />
+        {account && <div className="actions">{account}</div>}
       </header>
       <main className="welcome">
         <div className="photo hero">

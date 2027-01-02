@@ -85,9 +85,16 @@ export async function closerLook(photo: Photo, box?: Box): Promise<{ base64: str
   return { base64: photo.base64, mimeType: photo.mimeType };
 }
 
+let database = "housemate";
+
+/** A demo's photos are kept apart from the real home's. Choose before reading or saving any. */
+export function choosePhotoStore(demo: boolean) {
+  database = demo ? "housemate-demo" : "housemate";
+}
+
 function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open("housemate", 1);
+    const open = indexedDB.open(database, 1);
     open.onupgradeneeded = () => open.result.createObjectStore("photos");
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {

@@ -19,6 +19,9 @@ export interface Asked {
 
 interface Props {
   home: Home;
+  demo: boolean;
+  /** Sign out, or leave the demo. */
+  account: React.ReactNode;
   query: string;
   asked: Asked | null;
   filter: string;
@@ -64,15 +67,18 @@ export default function HomeScreen(p: Props) {
     <div className="screen home">
       <header className="top">
         <Logo />
-        {(p.home.example || !!reminders.length) && (
+        {(p.home.example || !!reminders.length || !!p.account) && (
           <div className="actions">
             {!!reminders.length && (
               <button className="iconbtn" aria-label="Reminders" onClick={p.onReminders}>
                 <Icon name="bell" />
               </button>
             )}
-            {p.home.example && (
+            {/* One way out at a time: there isn't room on a phone for both. */}
+            {p.home.example ? (
               <button className="textbtn" onClick={p.onLeaveExample}>Leave example</button>
+            ) : (
+              p.account
             )}
           </div>
         )}
@@ -119,7 +125,11 @@ export default function HomeScreen(p: Props) {
             <div>
               <h1>{p.home.example ? "Example home" : "Your home"}</h1>
               <p className="muted small">
-                {p.home.example ? "A made-up house to try. Your first photo replaces it." : "Saved only on this phone."}
+                {p.home.example
+                  ? "A made-up house to try. Your first photo replaces it."
+                  : p.demo
+                    ? "A demo home, kept only in this tab."
+                    : "Saved only on this phone."}
               </p>
             </div>
             <button className="btn sec toptour" onClick={p.onTour}>
