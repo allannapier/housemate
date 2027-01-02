@@ -5,6 +5,9 @@
  * DEMO_DAILY_LIMIT        one demo
  * ALL_DEMOS_DAILY_LIMIT   all demos together, as every tap on Demo starts a new one
  * HOME_DAILY_LIMIT        one signed-in home
+ *
+ * Making a picture costs far more than anything else, so cleaning has caps of its own:
+ * DEMO_DAILY_CLEANS, ALL_DEMOS_DAILY_CLEANS and HOME_DAILY_CLEANS.
  */
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { NextRequest, NextResponse } from "next/server";
@@ -39,24 +42,30 @@ function cap(name: string, fallback: number): number {
   return set && Number(set) >= 0 ? Number(set) : fallback;
 }
 
+/** "clean" makes a picture; everything else is "gemini". */
+export type Use = "gemini" | "clean";
+
 /** What one request counts against, narrowest first. */
-function caps(session: Session) {
+function caps(session: Session, use: Use) {
+  const clean = use === "clean";
+  const of = clean ? "clean:" : "";
+  const what = clean ? "photo cleaning " : "";
+  const [home, demo, demos] = clean
+    ? [cap("HOME_DAILY_CLEANS", 100), cap("DEMO_DAILY_CLEANS", 15), cap("ALL_DEMOS_DAILY_CLEANS", 150)]
+    : [cap("HOME_DAILY_LIMIT", 200), cap("DEMO_DAILY_LIMIT", 30), cap("ALL_DEMOS_DAILY_LIMIT", 300)];
+
   if (session.kind === "google") {
     return [
       {
-        scope: `home:${session.email.toLowerCase()}`,
-        max: cap("HOME_DAILY_LIMIT", 200),
-        message: "You’ve reached today’s limit. Try again tomorrow.",
+        scope: `${of}home:${session.email.toLowerCase()}`,
+        max: home,
+        message: `You’ve reached today’s ${what}limit. Try again tomorrow.`,
       },
     ];
   }
   return [
-    { scope: `demo:${session.id}`, max: cap("DEMO_DAILY_LIMIT", 30), message: "This demo has reached today’s limit." },
-    {
-      scope: "demos",
-      max: cap("ALL_DEMOS_DAILY_LIMIT", 300),
-      message: "The demo has reached today’s limit. Try again tomorrow.",
-    },
+    { scope: `${of}demo:${session.id}`, max: demo, message: `This demo has reached today’s ${what}limit.` },
+    { scope: `${of}demos`, max: demos, message: `The demo has reached today’s ${what}limit. Try again tomorrow.` },
   ];
 }
 
@@ -66,7 +75,7 @@ const refuse = (error: string, status: number) => NextResponse.json({ error }, {
  * Count one Gemini request for whoever is asking, before it is made.
  * Returns the refusal to send back, or null to go ahead.
  */
-export async function overLimit(req: NextRequest): Promise<NextResponse | null> {
+export async function overLimit(req: NextRequest, use: Use = "gemini"): Promise<NextResponse | null> {
   const session = await readSession(req.cookies.get(SESSION_COOKIE)?.value);
   if (!session) return openForDevelopment() ? null : refuse("Reload the page and sign in.", 401);
 
@@ -80,7 +89,7 @@ export async function overLimit(req: NextRequest): Promise<NextResponse | null> 
   try {
     if (!db) throw new Error("No DB binding");
     const day = new Date().toISOString().slice(0, 10);
-    for (const { scope, max, message } of caps(session)) {
+    for (const { scope, max, message } of caps(session, use)) {
       const [, counted] = await db.batch([db.prepare(TABLE), db.prepare(COUNT).bind(day, scope, max)]);
       if (!counted.results.length) return refuse(message, 429);
     }

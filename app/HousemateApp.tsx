@@ -1,15 +1,27 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { exampleHome } from "@/lib/exampleHome";
 import { addRecords, DEFAULT_ROOMS, emptyHome, markDone, roomFrom, today, tourRecords } from "@/lib/home";
 import { mergeCloseup, needsCloseup } from "@/lib/analysis";
 import type { Capture } from "@/lib/live"; // types only: the tour's code loads on tap
 import { forgetOffline } from "@/lib/offline";
-import { closerLook, deletePhoto, readPhoto, savePhoto, type Photo } from "@/lib/photos";
+import { closerLook, deletePhoto, readPhoto, roomPhoto, savePhoto, type Photo } from "@/lib/photos";
+import {
+  addRooms,
+  changeRoom,
+  emptyShoot,
+  exampleShoot,
+  moveRoom,
+  newRoom,
+  newShot,
+  photoIds,
+  type Room,
+} from "@/lib/shoot";
 import { uid, type AnalyseResult, type AskResult, type CloseupResult, type HouseRecord } from "@/lib/types";
 import { savedNote, useHome } from "@/lib/useHome";
+import { useShoot } from "@/lib/useShoot";
 import AddPhoto from "./components/AddPhoto";
 import CheckSave, { type Draft } from "./components/CheckSave";
 import Device from "./components/Device";
@@ -18,12 +30,18 @@ import HomeScreen, { type Asked } from "./components/HomeScreen";
 import Logo from "./components/Logo";
 import Reminders from "./components/Reminders";
 import { usePhotoUrl } from "./components/Photo";
+import Listing, { type ListingDraft } from "./components/showhome/Listing";
+import Social from "./components/showhome/Social";
+import Studio from "./components/showhome/Studio";
+import { usePictures } from "./components/showhome/usePictures";
+import type { Filmed } from "./components/Tour";
 
-// Loaded only when someone taps "Tour my home".
+// Loaded only when someone taps "Film my home".
 const Tour = dynamic(() => import("./components/Tour"), { ssr: false });
 
 type View =
-  | { name: "home" | "add" | "check" | "reminders" }
+  /** "home" is the rooms to show; "records" is what has been remembered about the house. */
+  | { name: "home" | "records" | "add" | "check" | "reminders" | "listing" | "social" }
   /** `live` marks the entry added by Start, which is removed when the tour ends. */
   | { name: "tour"; live?: boolean }
   | { name: "device"; id: string };
@@ -65,18 +83,38 @@ export default function App({ email, demoId }: Props) {
 
   // The tour. What it captured stays here until it is saved or discarded.
   const [captured, setCaptured] = useState<Capture[]>([]);
-  const unsaved = useRef<Capture[]>([]); // the same list, for the back button's listener
+  const [filmed, setFilmed] = useState<Filmed[]>([]);
+  // The same lists, for the back button's listener.
+  const unsaved = useRef<{ things: Capture[]; rooms: Filmed[] }>({ things: [], rooms: [] });
   const savingTour = useRef(false);
   function keepCaptured(things: Capture[]) {
-    unsaved.current = things;
+    unsaved.current = { ...unsaved.current, things };
     setCaptured(things);
+  }
+  function keepFilmed(rooms: Filmed[]) {
+    unsaved.current = { ...unsaved.current, rooms };
+    setFilmed(rooms);
+  }
+  const nothingUnsaved = () => !unsaved.current.things.length && !unsaved.current.rooms.length;
+  function clearTour() {
+    keepCaptured([]);
+    keepFilmed([]);
   }
   /** True if nothing is waiting to be saved, or the user agrees to lose it. */
   function discardTour() {
-    if (unsaved.current.length && !window.confirm("Discard this tour?")) return false;
-    keepCaptured([]);
+    if (!nothingUnsaved() && !window.confirm("Discard this tour?")) return false;
+    clearTour();
     return true;
   }
+
+  // The rooms being shown
+  const { shoot, setShoot, busy, errors, clean, cleanAll } = useShoot(email, demoId);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [listing, setListing] = useState<ListingDraft>({ purpose: "airbnb", extra: "" });
+  const pictures = usePictures(shoot?.rooms ?? []);
+  const sampleRecords = useMemo(() => exampleHome().records, []);
+  // What is known about the house describes its rooms, but made-up cards only the made-up ones.
+  const roomRecords = shoot?.example ? sampleRecords : home?.example ? [] : (home?.records ?? []);
 
   // Find and ask
   const [query, setQuery] = useState("");
@@ -104,6 +142,20 @@ export default function App({ email, demoId }: Props) {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  // A reload anywhere in the records goes back to them, so that the history still makes sense.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    const state = window.history.state;
+    if (!["records", "add", "check", "device", "reminders"].includes(state?.view?.name)) return;
+    depth.current = state.depth;
+    // The records are one step above the rooms.
+    if (state.depth > 1) window.history.go(1 - state.depth);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    else setView({ name: "records" });
+  }, []);
+
   // Braces matter: newer browsers return a promise from scrollTo, which React would treat as a cleanup.
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -120,6 +172,11 @@ export default function App({ email, demoId }: Props) {
     if (depth.current > 0) window.history.go(-depth.current);
     else setView({ name: "home" });
   };
+  /** Back to the house records, which sit one step above the rooms. */
+  const goRecords = () => {
+    if (depth.current > 1) window.history.go(1 - depth.current);
+    else setView({ name: "records" });
+  };
 
   const startTour = () => go({ name: "tour" });
 
@@ -128,26 +185,35 @@ export default function App({ email, demoId }: Props) {
   }
 
   async function saveTour() {
-    if (!unsaved.current.length || savingTour.current) return; // a double tap saves once
+    if (nothingUnsaved() || savingTour.current) return; // a double tap saves once
     savingTour.current = true;
     setSaving(true);
     setError(null);
-    const things = unsaved.current;
+    const { things, rooms } = unsaved.current;
     const records = tourRecords(things);
     const stored: string[] = [];
+    const store = async (url: string) => {
+      const id = uid();
+      await savePhoto(id, url);
+      stored.push(id);
+      return id;
+    };
     const dropPhotos = () => stored.forEach((id) => deletePhoto(id).catch(() => {}));
     try {
       for (const [i, { still }] of things.entries()) {
-        if (!still) continue;
-        const id = uid();
-        await savePhoto(id, still);
-        stored.push(id);
-        records[i].photoId = id;
+        if (still) records[i].photoId = await store(still);
+      }
+      const added: Room[] = [];
+      for (const room of rooms) {
+        const shots = [];
+        for (const url of room.urls) shots.push(newShot(await store(url)));
+        added.push(newRoom(room.name.trim(), shots, shots[room.chosen].id));
       }
       // Discarded with the back button while the photos were being stored.
-      if (!unsaved.current.length) return dropPhotos();
+      if (nothingUnsaved()) return dropPhotos();
       setHome((h) => h && addRecords(h, records));
-      keepCaptured([]);
+      setShoot((s) => s && addRooms(s, added));
+      clearTour();
       setQuery("");
       setFilter("All");
       setView({ name: "home" });
@@ -159,6 +225,49 @@ export default function App({ email, demoId }: Props) {
       savingTour.current = false;
       setSaving(false);
     }
+  }
+
+  /** Keep a photo from a file for a room, or null if it can't be opened or stored. */
+  async function storeRoomPhoto(file: File): Promise<string | null> {
+    try {
+      const url = await roomPhoto(file);
+      const id = uid();
+      await savePhoto(id, url);
+      return id;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Each photo is a room. */
+  async function addPhotos(files: File[]) {
+    setProblem(null);
+    const added: Room[] = [];
+    let failed = 0;
+    for (const file of files) {
+      const id = await storeRoomPhoto(file);
+      if (id) added.push(newRoom("Room 1", [newShot(id)]));
+      else failed++;
+    }
+    setShoot((s) => s && addRooms(s, added));
+    if (failed) setProblem(failed === 1 ? "Couldn’t open one of the photos." : `Couldn’t open ${failed} of the photos.`);
+  }
+
+  async function retake(roomId: string, file: File) {
+    setProblem(null);
+    const id = await storeRoomPhoto(file);
+    if (!id) return setProblem("Couldn’t open that photo.");
+    setShoot((s) => s && changeRoom(s, roomId, (r) => ({ ...r, shots: [newShot(id), ...r.shots], chosen: id })));
+  }
+
+  function forgetRoomPhotos(rooms: Room[]) {
+    rooms.flatMap(photoIds).forEach((id) => deletePhoto(id).catch(() => {}));
+  }
+
+  function removeRoom(room: Room) {
+    if (!window.confirm(`Remove ${room.name || "this room"}?`)) return;
+    forgetRoomPhotos([room]);
+    setShoot((s) => s && { example: s.example && s.rooms.length > 1, rooms: s.rooms.filter((r) => r.id !== room.id) });
   }
 
   function pickPhoto() {
@@ -299,7 +408,7 @@ export default function App({ email, demoId }: Props) {
     setDraft(null);
     setPhoto(null);
     setQuery("");
-    goHome();
+    goRecords();
   }
 
   function remove(id: string) {
@@ -312,7 +421,7 @@ export default function App({ email, demoId }: Props) {
     }
     setHome({ ...home, records, reminders: home.reminders.filter((r) => r.recordId !== id) });
     setDraft(null);
-    goHome();
+    goRecords();
   }
 
   async function ask(question: string) {
@@ -347,7 +456,7 @@ export default function App({ email, demoId }: Props) {
   );
 
   function screen() {
-    if (!home) return null;
+    if (!home || !shoot) return null;
 
     if (view.name === "add" && photo) {
       return (
@@ -363,7 +472,7 @@ export default function App({ email, demoId }: Props) {
           kept={demoId ? "kept only in this tab" : email ? "saved to your account" : "saved only on this phone"}
           onRoom={setRoom}
           onNote={setNote}
-          onCancel={goHome}
+          onCancel={goRecords}
           onRetake={pickPhoto}
           onRead={read}
         />
@@ -387,9 +496,11 @@ export default function App({ email, demoId }: Props) {
       return (
         <Tour
           things={captured}
+          rooms={filmed}
           saving={saving}
           error={error}
           onThings={keepCaptured}
+          onRooms={keepFilmed}
           onStart={() => go({ name: "tour", live: true })}
           onSave={saveTour}
           onClose={closeTour}
@@ -427,7 +538,7 @@ export default function App({ email, demoId }: Props) {
               const question = `How do I look after the ${record.name.toLowerCase()}?`;
               changeQuery(question);
               ask(question);
-              goHome();
+              goRecords();
             }}
             onMarkDone={onMarkDone}
             onKeepLookup={(web) =>
@@ -437,6 +548,39 @@ export default function App({ email, demoId }: Props) {
         );
       }
     }
+    if (view.name === "listing") {
+      return <Listing pictures={pictures} records={roomRecords} draft={listing} onDraft={setListing} onBack={back} />;
+    }
+    if (view.name === "social") {
+      return <Social pictures={pictures} onBack={back} />;
+    }
+    if (view.name === "home") {
+      return (
+        <Studio
+          shoot={shoot}
+          account={account}
+          busy={busy}
+          errors={errors}
+          problem={problem}
+          onFilm={startTour}
+          onAddPhotos={addPhotos}
+          onExample={() => setShoot(exampleShoot())}
+          onLeaveExample={() => {
+            forgetRoomPhotos(shoot.rooms);
+            setShoot(emptyShoot());
+          }}
+          onRecords={() => go({ name: "records" })}
+          onChange={(id, change) => setShoot((s) => s && changeRoom(s, id, change))}
+          onClean={(room) => clean(room, roomRecords)}
+          onCleanAll={() => cleanAll(roomRecords)}
+          onRetake={retake}
+          onMove={(id, by) => setShoot((s) => s && moveRoom(s, id, by))}
+          onRemove={removeRoom}
+          onListing={() => go({ name: "listing" })}
+          onSocial={() => go({ name: "social" })}
+        />
+      );
+    }
     if (!home.records.length && !home.reminders.length) {
       // A new device: don't offer the first-visit screen to someone whose home is on its way.
       if (saved === "loading") {
@@ -444,14 +588,23 @@ export default function App({ email, demoId }: Props) {
           <div className="screen">
             <header className="bar">
               <Logo />
-              <div className="actions">{account}</div>
+              <div className="actions">
+                <button className="textbtn" onClick={back}>Rooms</button>
+                {account}
+              </div>
             </header>
             <p className="muted welcome" role="status">Loading your home…</p>
           </div>
         );
       }
       return (
-        <FirstVisit account={account} onAdd={pickPhoto} onTour={startTour} onExample={() => setHome(exampleHome())} />
+        <FirstVisit
+          account={account}
+          onRooms={back}
+          onAdd={pickPhoto}
+          onTour={startTour}
+          onExample={() => setHome(exampleHome())}
+        />
       );
     }
     return (
@@ -459,6 +612,7 @@ export default function App({ email, demoId }: Props) {
         home={home}
         savedNote={savedNote(saved, waiting, !!demoId)}
         account={account}
+        onRooms={back}
         query={query}
         asked={asked}
         filter={filter}

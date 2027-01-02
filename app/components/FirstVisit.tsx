@@ -5,17 +5,22 @@ import Logo from "./Logo";
 interface Props {
   /** Sign out, or leave the demo. */
   account: React.ReactNode;
+  /** Back to the rooms being shown. */
+  onRooms: () => void;
   onAdd: () => void;
   onTour: () => void;
   onExample: () => void;
 }
 
-export default function FirstVisit({ account, onAdd, onTour, onExample }: Props) {
+export default function FirstVisit({ account, onRooms, onAdd, onTour, onExample }: Props) {
   return (
     <div className="screen">
       <header className="bar">
         <Logo />
-        {account && <div className="actions">{account}</div>}
+        <div className="actions">
+          <button className="textbtn" onClick={onRooms}>Rooms</button>
+          {account}
+        </div>
       </header>
       <main className="welcome">
         <div className="photo hero">
@@ -27,7 +32,7 @@ export default function FirstVisit({ account, onAdd, onTour, onExample }: Props)
         </div>
         <div className="centred">
           <h1>Snap it now.<br />Find it later.</h1>
-          <p className="muted">A drawer, the boiler, the fuse box. Housemate reads the photo and remembers what’s there.</p>
+          <p className="muted">A drawer, the boiler, the fuse box. Showhome reads the photo and remembers what’s there.</p>
           <GeminiNote />
         </div>
       </main>
@@ -38,7 +43,7 @@ export default function FirstVisit({ account, onAdd, onTour, onExample }: Props)
         </button>
         <button className="btn sec" onClick={onTour}>
           <Icon name="video" />
-          Tour my home
+          Film my home
         </button>
         <button className="textbtn" onClick={onExample}>See an example home</button>
       </footer>

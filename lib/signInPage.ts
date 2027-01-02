@@ -30,7 +30,7 @@ export function signInPage(demoKey: string | null, error: string | null): string
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f4f6fb">
-<title>Housemate</title>
+<title>Showhome</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { min-height: 100dvh; display: grid; place-items: center; padding: 16px; background: #f4f6fb; color: #121a2b; font: 16px/1.4 ui-rounded, "Segoe UI", system-ui, sans-serif; }
@@ -46,8 +46,8 @@ export function signInPage(demoKey: string | null, error: string | null): string
 </head>
 <body>
 <main>
-<h1>Housemate</h1>
-<p>Snap it now. Find it later.</p>
+<h1>Showhome</h1>
+<p>Film it as it is. Show it at its best.</p>
 <form method="get" action="/auth/google">${google}<button class="google">${G}Sign in with Google</button></form>
 ${demo}
 ${message ? `<p role="alert">${message}</p>` : ""}

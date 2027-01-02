@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { AUTH } from "./auth.env";
+import { openRecords } from "./records";
 
 const demoLink = `/?demo=${AUTH.DEMO_KEY}`;
 
@@ -11,7 +12,7 @@ const REAL_HOME = JSON.stringify({
 
 const google = (page: Page) => page.getByRole("button", { name: "Sign in with Google" });
 const demo = (page: Page) => page.getByRole("button", { name: "Demo", exact: true });
-const firstVisit = (page: Page) => expect(page.getByRole("button", { name: "See an example home" })).toBeVisible();
+const firstVisit = (page: Page) => expect(page.getByRole("button", { name: "Film my home" })).toBeVisible();
 
 /** Add one thing by photo, with the reading stubbed. */
 async function addBoiler(page: Page) {
@@ -74,6 +75,8 @@ test.describe("without a session", () => {
     await page.evaluate((home) => localStorage.setItem("housemate-home-v2", home), REAL_HOME);
     await demo(page).click();
     await firstVisit(page);
+    await openRecords(page);
+    await expect(page.getByRole("button", { name: "See an example home" })).toBeVisible();
     await expect(page.getByText("Real boiler")).toHaveCount(0);
 
     await addBoiler(page);
@@ -84,6 +87,8 @@ test.describe("without a session", () => {
     await page.getByRole("button", { name: "Leave demo" }).click();
     await demo(page).click();
     await firstVisit(page);
+    await openRecords(page);
+    await expect(page.getByRole("button", { name: "See an example home" })).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem("housemate-home-v2"))).toBe(REAL_HOME);
     // The last demo's photos are gone too.
     await expect

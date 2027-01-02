@@ -10,7 +10,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== location.origin) return;
   if (request.mode === "navigate" && url.pathname === "/") {
     event.respondWith(page(request));
-  } else if (url.pathname.startsWith("/_next/static/")) {
+  } else if (/^\/(_next\/static|example)\//.test(url.pathname)) {
     event.respondWith(
       caches.match(request, { cacheName: CACHE, ignoreVary: true }).then((kept) => kept || fetch(request))
     );

@@ -42,14 +42,28 @@ function jpeg(img: HTMLImageElement, edge: number, quality: number, region?: Box
 
 const data = (url: string) => url.split(",")[1];
 
-/** Make the copy for reading and the smaller copy for keeping, both in the browser. */
-export async function readPhoto(file: File): Promise<Photo> {
-  const original = await new Promise<string>((resolve, reject) => {
+const readFile = (file: Blob) =>
+  new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
+
+/**
+ * Any picture the browser can open, redrawn as a JPEG no bigger than Gemini needs.
+ * Redrawing also drops what the camera wrote into the file, such as where it was taken.
+ */
+export async function toJpeg(src: string): Promise<string> {
+  return jpeg(await loadImage(src), ANALYSIS_EDGE, 0.9);
+}
+
+/** A room photo from a file, ready to keep. Throws if the browser can't open it. */
+export const roomPhoto = async (file: File): Promise<string> => toJpeg(await readFile(file));
+
+/** Make the copy for reading and the smaller copy for keeping, both in the browser. */
+export async function readPhoto(file: File): Promise<Photo> {
+  const original = await readFile(file);
   const asIs = { url: original, mimeType: file.type || "image/jpeg", base64: data(original), original };
 
   try {

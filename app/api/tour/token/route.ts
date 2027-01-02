@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { geminiConfigured, geminiFailure, geminiLiveModel, geminiLiveToken } from "@/lib/gemini";
 import { overLimit } from "@/lib/limits";
 import { sessionSetup } from "@/lib/live";
+import { fromOwnPage } from "@/lib/ownPage";
 
 declare global {
   interface CloudflareEnv {
@@ -26,13 +27,6 @@ async function withinLimit(req: NextRequest): Promise<boolean> {
     console.error("tour rate limit failed", err);
     return true;
   }
-}
-
-/** Browsers send Origin on every POST, so this keeps other sites' pages from using our key. */
-function fromOwnPage(req: NextRequest): boolean {
-  const origin = req.headers.get("origin");
-  if (!origin || !URL.canParse(origin)) return false;
-  return new URL(origin).host === (req.headers.get("host") ?? req.nextUrl.host);
 }
 
 /** A short-lived token for one live tour. The API key itself stays here. */
