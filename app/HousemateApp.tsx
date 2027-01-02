@@ -610,7 +610,7 @@ export default function App({ email, demoId }: Props) {
             busy={busy.includes(`${chosenShot(picked).id}:design`)}
             error={errors[`design:${picked.id}`]}
             found={found}
-            onChange={(request, items, again) => remodel(picked, request, items, again)}
+            onChange={(request, items, again, product) => remodel(picked, request, items, again, product)}
             onUndo={() => undo(picked)}
             onBack={back}
           />
