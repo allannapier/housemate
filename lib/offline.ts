@@ -11,7 +11,7 @@ export async function keepForOffline() {
     ...[...document.querySelectorAll<HTMLScriptElement>("script[src]")].map((e) => e.src),
     ...[...document.querySelectorAll<HTMLLinkElement>("link[href]")].map((e) => e.href),
     ...performance.getEntriesByType("resource").map((e) => e.name),
-  ].filter((url) => new URL(url).pathname.startsWith("/_next/static/"));
+  ].filter((url) => /^\/(_next\/static|example)\//.test(new URL(url).pathname));
   // The page last: once it is kept, everything it needs is too.
   const wanted = new Set([...loaded, new URL("/", location.href).href]);
 

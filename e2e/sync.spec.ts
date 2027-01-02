@@ -4,6 +4,7 @@ import { POST as saveHome } from "../app/api/home/route";
 import { GET as getPhoto, PUT as putPhoto } from "../app/api/photos/[id]/route";
 import { bind, d1, r2 } from "../tests/fakes";
 import { EMAIL, OTHER_EMAIL } from "./auth.env";
+import { openRecords } from "./records";
 import { signedInState } from "./session";
 
 // The test server isn't on Cloudflare, so the saved-home routes are answered here, by the
@@ -81,15 +82,19 @@ async function oldPhoneHome(page: Page) {
   await page.reload();
 }
 
+const empty = (page: Page) => expect(page.getByRole("button", { name: "See an example home" })).toBeVisible();
+
 test("what's on the phone uploads at first sign-in and appears on another device", async ({ browser }) => {
   const phone = await device(browser);
   await phone.page.goto("/");
-  await expect(phone.page.getByRole("button", { name: "See an example home" })).toBeVisible();
+  await openRecords(phone.page);
+  await empty(phone.page);
   await oldPhoneHome(phone.page);
   await savedOnline(phone.page);
 
   const laptop = await device(browser);
   await laptop.page.goto("/");
+  await openRecords(laptop.page);
   await expect(laptop.page.getByRole("heading", { name: "Your home" })).toBeVisible();
   await picture(laptop.page, "Fuse box");
 
@@ -98,10 +103,10 @@ test("what's on the phone uploads at first sign-in and appears on another device
   await laptop.page.getByRole("button", { name: /Fuse box/ }).click();
   await laptop.page.getByRole("button", { name: "Edit" }).click();
   await laptop.page.getByRole("button", { name: /Delete/ }).click();
-  await expect(laptop.page.getByRole("button", { name: "See an example home" })).toBeVisible();
+  await empty(laptop.page);
   await expect.poll(() => photos.keys()).toEqual([]);
   await phone.page.reload();
-  await expect(phone.page.getByRole("button", { name: "See an example home" })).toBeVisible();
+  await empty(phone.page);
 
   await phone.context.close();
   await laptop.context.close();
@@ -110,6 +115,7 @@ test("what's on the phone uploads at first sign-in and appears on another device
 test("cards and photos open without signal, and not after signing out", async ({ browser }) => {
   const { context, page } = await device(browser);
   await page.goto("/");
+  await openRecords(page);
   await oldPhoneHome(page);
   await savedOnline(page);
   await expect
@@ -137,12 +143,14 @@ test("cards and photos open without signal, and not after signing out", async ({
 test("another account on the same phone sees none of it", async ({ browser }) => {
   const { context, page } = await device(browser);
   await page.goto("/");
+  await openRecords(page);
   await oldPhoneHome(page);
   await savedOnline(page);
 
   await context.addCookies((await signedInState(OTHER_EMAIL)).cookies);
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "See an example home" })).toBeVisible();
+  await openRecords(page);
+  await empty(page);
   await expect(page.getByRole("button", { name: /Fuse box/ })).toHaveCount(0);
   const read = await page.evaluate(
     async (email) => (await fetch("/api/photos/oldphoto", { headers: { "x-housemate-account": email } })).status,

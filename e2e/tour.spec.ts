@@ -1,5 +1,6 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { EMAIL } from "./auth.env";
+import { openRecords } from "./records";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -74,13 +75,14 @@ async function startTour(page: Page) {
   await openTour(page);
 }
 
+/** From the rooms or from the records, whichever is showing. */
 async function openTour(page: Page) {
-  await page.getByRole("button", { name: "Tour my home" }).click();
-  await expect(page.getByText("Your camera and voice go to Google while the tour runs.")).toBeVisible();
+  await page.getByRole("button", { name: /^(Film|Tour) my home$/ }).first().click();
+  await expect(page.getByText("Your camera and voice go to Google while you film.")).toBeVisible();
   await page.getByRole("button", { name: "Start" }).click();
 }
 
-const live = (page: Page) => expect(page.getByText("Point at something and say what it is.")).toBeVisible();
+const live = (page: Page) => expect(page.getByText("Say which room you’re in")).toBeVisible();
 
 type Google = Awaited<ReturnType<typeof fakeGemini>>;
 
@@ -98,7 +100,8 @@ const rows = (page: Page) => page.getByRole("list", { name: "Things to save" }).
 const names = (page: Page) => rows(page).getByRole("textbox", { name: "Name" });
 const end = (page: Page) => page.getByRole("button", { name: "End tour" }).click();
 const saveAll = (page: Page) => page.getByRole("button", { name: "Save all" });
-const onHome = (page: Page) => expect(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
+const onHome = (page: Page) => expect(page.getByRole("button", { name: "Film my home" })).toBeVisible();
+const filmedRooms = (page: Page) => page.getByRole("list", { name: "Rooms to save" }).getByRole("listitem");
 
 /** Check and save is showing, and the entry that Start added has gone. */
 async function atReview(page: Page) {
@@ -200,6 +203,7 @@ test("a thing said is shown as a chip with a still, and answered once", async ({
   await end(page);
   await atReview(page);
   await expect(names(page)).toHaveValue("Boiler");
+  await expect(filmedRooms(page).getByRole("combobox", { name: "Room name" })).toHaveValue("Kitchen");
   await expect(rows(page).getByRole("textbox", { name: "Room" })).toHaveValue("Kitchen");
   await expect(rows(page)).toContainText("By the door");
   await expect(rows(page).getByRole("img", { name: "Boiler" })).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
@@ -212,6 +216,7 @@ test("a thing said is shown as a chip with a still, and answered once", async ({
 test("several things are added and corrected, checked, saved and still there after a reload", async ({ page }) => {
   const google = await fakeGemini(page);
   await page.goto("/");
+  await openRecords(page);
   await page.getByRole("button", { name: "See an example home" }).click();
   await openTour(page);
   await live(page);
@@ -234,6 +239,8 @@ test("several things are added and corrected, checked, saved and still there aft
   await expect(rows(page)).toHaveCount(2);
   await saveAll(page).click();
 
+  await expect(page.getByRole("region", { name: "Kitchen" })).toBeVisible();
+  await openRecords(page);
   await expect(page.getByRole("heading", { name: "Your home" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Your home" })).toBeVisible();
@@ -268,6 +275,7 @@ test("editing a tour card only moves it when its location changes", async ({ pag
   await end(page);
   await atReview(page);
   await saveAll(page).click();
+  await openRecords(page);
 
   /** Change one field on the card, and wait for the card to show again. */
   async function edit(label: string, value: string) {
@@ -316,6 +324,7 @@ test("if the photos can't be stored, the list stays", async ({ page }) => {
 test("removing every row keeps the example home, and the tour can start again", async ({ page }) => {
   const google = await fakeGemini(page);
   await page.goto("/");
+  await openRecords(page);
   await page.getByRole("button", { name: "See an example home" }).click();
   await openTour(page);
   await live(page);
@@ -323,6 +332,7 @@ test("removing every row keeps the example home, and the tour can start again", 
   await end(page);
   await atReview(page);
   await page.getByRole("button", { name: "Remove Boiler" }).click();
+  await page.getByRole("button", { name: "Remove Room 1" }).click();
   await expect(page.getByText("Nothing to save.")).toBeVisible();
   await expect(saveAll(page)).toHaveCount(0);
 
@@ -331,7 +341,10 @@ test("removing every row keeps the example home, and the tour can start again", 
   await expect(chips(page)).toHaveCount(0);
   await end(page);
   await atReview(page);
+  // Filming again brought a room with it.
+  page.on("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Close" }).click();
+  await openRecords(page);
   await expect(page.getByRole("heading", { name: "Example home" })).toBeVisible();
   expect((await stored(page)).example).toBe(true);
 });
@@ -349,7 +362,7 @@ test("Back during a tour goes to Check and save, and Back there asks before disc
   const pushes = () => page.evaluate(() => (window as any).pushes as number);
   const google = await fakeGemini(page);
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "Tour my home" })).toBeVisible();
+  await onHome(page);
   expect(await pushes()).toBe(0);
   await openTour(page);
   await live(page);
@@ -401,7 +414,7 @@ test("Close asks once, and keeps everything if refused", async ({ page }) => {
   await onHome(page);
   expect(asked).toHaveLength(2);
   // With nothing captured, there is nothing to ask about.
-  await page.getByRole("button", { name: "Tour my home" }).click();
+  await page.getByRole("button", { name: "Film my home" }).click();
   await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
   await page.getByRole("button", { name: "Close" }).click();
   await onHome(page);
@@ -421,6 +434,35 @@ test("after Save all, one Back from home leaves the site", async ({ page }) => {
   expect(asked).toEqual([]);
 });
 
+test("rooms are named by voice or started with the shutter, then saved to be cleaned", async ({ page }) => {
+  const google = await fakeGemini(page);
+  await startTour(page);
+  await live(page);
+  await expect.poll(() => google.of("video").length).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "Take photo" }).click();
+  await expect(page.getByText("Kept a photo of Room 1.")).toBeVisible();
+
+  google.say({ toolCall: { functionCalls: [{ id: "room", name: "start_room", args: { room: "the kitchen" } }] } });
+  await expect(page.getByText("Filming: Kitchen")).toBeVisible();
+  await page.getByRole("button", { name: "Take photo" }).click();
+  await expect(page.getByText("Kept a photo of Kitchen.")).toBeVisible();
+
+  await end(page);
+  await atReview(page);
+  const inputs = filmedRooms(page).getByRole("combobox", { name: "Room name" });
+  await expect(inputs).toHaveCount(2);
+  await expect(inputs.last()).toHaveValue("Kitchen");
+  await saveAll(page).click();
+
+  await expect(page.getByRole("heading", { name: "Your rooms" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Kitchen" }).getByRole("img", { name: "Kitchen before" })).toHaveAttribute(
+    "src",
+    /^data:image\/jpeg;base64,/
+  );
+  await expect(page.getByRole("region", { name: "Room 1" })).toBeVisible();
+});
+
 test("the tour's code is only loaded on tap", async ({ page }) => {
   const scripts: Promise<string>[] = [];
   page.on("response", (res) => {
@@ -431,7 +473,7 @@ test("the tour's code is only loaded on tap", async ({ page }) => {
   await page.goto("/", { waitUntil: "networkidle" });
   expect(scripts.length).toBeGreaterThan(0);
   expect(await loaded()).toBe(false);
-  await page.getByRole("button", { name: "Tour my home" }).click();
+  await page.getByRole("button", { name: "Film my home" }).click();
   await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
   await expect.poll(loaded).toBe(true);
 });
@@ -485,15 +527,18 @@ test("locking the screen ends the tour", async ({ page }) => {
   await expectAllClosed(page);
 });
 
-test("Back with nothing captured closes everything, and Back again just goes home", async ({ page }) => {
+test("Back after a silent tour keeps the room filmed; with it removed, Back just goes home", async ({ page }) => {
   const asked = answers(page);
-  await fakeGemini(page);
+  const google = await fakeGemini(page);
   await startTour(page);
   await live(page);
+  await expect.poll(() => google.of("video").length).toBeGreaterThan(0); // so something is filmed
   await page.goBack();
   await atReview(page);
-  await expect(page.getByText("Nothing to save.")).toBeVisible();
+  await expect(filmedRooms(page).getByRole("combobox", { name: "Room name" })).toHaveValue("Room 1");
   await expectAllClosed(page);
+  await page.getByRole("button", { name: "Remove Room 1" }).click();
+  await expect(page.getByText("Nothing to save.")).toBeVisible();
   await page.goBack();
   await onHome(page);
   expect(asked).toEqual([]);
@@ -549,8 +594,9 @@ test("saying no to the camera is explained", async ({ page }) => {
 
 test("the tour is offered from a home too, and previews are not indexed", async ({ page, request }) => {
   await page.goto("/");
+  await openRecords(page);
   await page.getByRole("button", { name: "See an example home" }).click();
-  await page.getByRole("button", { name: "Tour my home" }).click();
+  await page.getByRole("button", { name: "Tour my home" }).first().click();
   await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
 
   const robots = async (host?: string) =>
@@ -560,7 +606,7 @@ test("the tour is offered from a home too, and previews are not indexed", async 
   expect(await robots()).toBeUndefined();
 });
 
-test("the first screen only gains the tour button, and nothing goes to Google before Start", async ({ page }) => {
+test("the first screen offers capture, and nothing goes to Google before Start", async ({ page }) => {
   const google = await fakeGemini(page);
   const asked: string[] = [];
   page.on("request", (req) => {
@@ -570,15 +616,17 @@ test("the first screen only gains the tour button, and nothing goes to Google be
   });
   await page.goto("/");
 
-  await expect(page).toHaveTitle("Housemate — snap it now, find it later");
+  await expect(page).toHaveTitle("Showhome — film it as it is, show it at its best");
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     "content",
-    "Photograph a drawer, the boiler or the fuse box. Housemate reads the photo and remembers what’s there."
+    "Film your home. Showhome tidies each room with AI for a listing or a room tour, without hiding the house."
   );
-  await expect(page.getByRole("button")).toHaveText(["Sign out", "Add a photo", "Tour my home", "See an example home"]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Film it as it is.Show it at its best.");
+  await expect(page.getByText("We tidy the mess. We don’t hide the house.")).toBeVisible();
+  await expect(page.getByText("Filming sends your camera and voice to Google. Cleaning sends the photo.")).toBeVisible();
 
-  await page.getByRole("button", { name: "Tour my home" }).click();
-  await expect(page.getByText("Your camera and voice go to Google while the tour runs.")).toBeVisible();
+  await page.getByRole("button", { name: "Film my home" }).click();
+  await expect(page.getByText("Room photos stay on this phone until you clean them.")).toBeVisible();
   expect(asked).toEqual([]);
   expect(google.url).toBe("");
 

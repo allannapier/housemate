@@ -13,3 +13,4 @@ test-results/
 playwright-report/
 *.tsbuildinfo
 e2e/.signed-in.json
+eval/out/

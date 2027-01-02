@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openRecords } from "./records";
 
 const analysis = {
   demo: false,
@@ -68,6 +69,7 @@ const addPhoto = async (page: Page) => page.locator('input[type="file"]').setInp
 test("first screen and example home show Gemini and never call it unasked", async ({ page }) => {
   const sent = await mockApi(page);
   await page.goto("/");
+  await openRecords(page);
   await expect(page.getByText("Photo reading and answers by Gemini")).toBeVisible();
   await page.getByRole("button", { name: "See an example home" }).click();
   await expect(page.getByRole("heading", { name: "Example home" })).toBeVisible();
@@ -94,6 +96,7 @@ test("first screen and example home show Gemini and never call it unasked", asyn
 test("a real photo is read, looked at again, saved, and replaces the example", async ({ page }) => {
   const sent = await mockApi(page);
   await page.goto("/");
+  await openRecords(page);
   await page.getByRole("button", { name: "See an example home" }).click();
   await addPhoto(page);
   await page.getByRole("button", { name: "Read this photo" }).click();
@@ -139,6 +142,7 @@ test("a home saved before this change still loads", async ({ page }) => {
     );
   });
   await page.goto("/");
+  await openRecords(page);
   await expect(page.getByRole("heading", { name: "Your home" })).toBeVisible();
   await page.getByRole("button", { name: /Old boiler/ }).click();
   await expect(page.getByText("Drip · Keep an eye on it")).toBeVisible();
@@ -153,6 +157,7 @@ test("a first-version home is upgraded", async ({ page }) => {
     );
   });
   await page.goto("/");
+  await openRecords(page);
   await page.getByRole("button", { name: /Hall drawer/ }).click();
   await expect(page.getByText("Spare fuses")).toBeVisible();
 });
@@ -172,6 +177,7 @@ test("a product can be looked up online and the result kept", async ({ page }) =
     });
   });
   await page.goto("/");
+  await openRecords(page);
   await addPhoto(page);
   await page.getByRole("button", { name: "Read this photo" }).click();
   await page.getByRole("button", { name: "Save" }).click();

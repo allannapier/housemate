@@ -143,6 +143,17 @@ export default function App({ email, demoId }: Props) {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  // A reload anywhere in the records goes back to them, so that the history still makes sense.
+  useEffect(() => {
+    const state = window.history.state;
+    if (!["records", "add", "check", "device", "reminders"].includes(state?.view?.name)) return;
+    depth.current = state.depth;
+    // The records are one step above the rooms.
+    if (state.depth > 1) window.history.go(1 - state.depth);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    else setView({ name: "records" });
+  }, []);
+
   // Braces matter: newer browsers return a promise from scrollTo, which React would treat as a cleanup.
   useEffect(() => {
     window.scrollTo(0, 0);
